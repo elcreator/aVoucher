@@ -10,6 +10,7 @@ use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Admin\WriteGate;
 use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\aVoucherServiceProvider;
+use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeStatus;
 use Elcreator\aVoucher\Codes\CodeVault;
@@ -49,11 +50,8 @@ final class Operations
     private const JOURNAL_KEYS = ['redemption', 'credit', 'amount_minor', 'currency', 'balance_minor', 'order_source', 'order_local_id',
         'promotion', 'batch', 'count', 'cards', 'reason'];
 
-    /** 12 or more code characters, optionally grouped by - or _: the shape of a gift card or generated promo code. */
-    private const CODE_SHAPE = '/(?<![0-9A-Z])(?:[2-9A-HJ-NP-Z][-_]?){11}[2-9A-HJ-NP-Z](?:[-_]?[2-9A-HJ-NP-Z])*(?![0-9A-Z])/i';
-
-    /** The same, typed as 3 or more groups of 4 separated by spaces (codes accept spaces). */
-    private const SPACED_CODE_SHAPE = '/(?<![0-9A-Z])[2-9A-HJ-NP-Z]{4}(?:\s+[2-9A-HJ-NP-Z]{4}){2,}(?![0-9A-Z])/i';
+    /** Journal keys that hold ids aVoucher wrote (UUIDs): shown as they are, any other value is redacted. */
+    private const JOURNAL_ID_KEYS = ['redemption', 'credit', 'batch'];
 
     private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
@@ -67,10 +65,10 @@ final class Operations
         return 'avoucher-' . aVoucherServiceProvider::VERSION;
     }
 
-    /** Free text with anything shaped like a code replaced. */
+    /** Free text with every aVoucher code replaced; ids and order numbers stay. */
     public static function redact(string $text): string
     {
-        return (string) preg_replace([self::CODE_SHAPE, self::SPACED_CODE_SHAPE], '[code]', $text);
+        return CodeMask::redact($text);
     }
 
     // ---------------------------------------------------------------- reads
@@ -352,9 +350,28 @@ final class Operations
                 'action' => $entry['action'],
                 'actor' => self::redact($entry['actor']),
                 'at' => self::time($entry['created_at']),
-                'data' => array_map(static fn ($v) => is_string($v) ? self::redact($v) : $v,
-                    array_filter(array_intersect_key($entry['data'], array_flip(self::JOURNAL_KEYS)), static fn ($v) => is_scalar($v) || $v === null)),
+                'data' => self::journalData($entry['data']),
             ], array_slice($entries, -self::JOURNAL_LIMIT));
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     * @return array<string, scalar|null>
+     */
+    private static function journalData(array $data): array
+    {
+        $out = [];
+
+        foreach (array_intersect_key($data, array_flip(self::JOURNAL_KEYS)) as $key => $value) {
+            if (!is_scalar($value) && $value !== null) {
+                continue;
+            }
+
+            $id = in_array($key, self::JOURNAL_ID_KEYS, true) && is_string($value) && preg_match(self::UUID, $value) === 1;
+            $out[$key] = is_string($value) && !$id ? self::redact($value) : $value;
         }
 
         return $out;
