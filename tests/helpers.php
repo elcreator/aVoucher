@@ -81,7 +81,12 @@ function avoucherBoot(array $config = [], bool $register = true): Container
         (require $file)->up();
     }
 
-    (require avoucherPath('database/migrations/2026_12_07_000001_create_avoucher_tables.php'))->up();
+    $own = glob(avoucherPath('database/migrations/*.php')) ?: [];
+    sort($own);
+
+    foreach ($own as $file) {
+        (require $file)->up();
+    }
 
     $fs = new Filesystem();
     $loader = new FileLoader($fs, avoucherPath('lang'));
@@ -108,6 +113,12 @@ function avoucherBoot(array $config = [], bool $register = true): Container
         foreach (['gift_cards.skus' => ['GIFT-25', 'GIFT-50'], ...$config] as $key => $value) {
             $container['config']->set('cms.settings.aVoucher.' . $key, $value);
         }
+
+        AvoucherVisitor::reset();
+        $container->instance(Elcreator\aVoucher\Redemption\CheckoutSession::class, new Elcreator\aVoucher\Redemption\CheckoutSession(
+            static fn (): string => AvoucherVisitor::$session,
+            static fn (): string => AvoucherVisitor::$ip,
+        ));
     }
 
     return $container;
@@ -287,3 +298,63 @@ function avoucherRemoveTree(string $path): void
 
     @rmdir($path);
 }
+
+/** The visitor of the current request: session id, IP address and the session data of each visitor. */
+final class AvoucherVisitor
+{
+    public static string $session = 'sess-a';
+    public static string $ip = '203.0.113.10';
+
+    /** @var array<string, array<string, mixed>> */
+    private static array $sessions = [];
+
+    public static function reset(): void
+    {
+        self::$session = 'sess-a';
+        self::$ip = '203.0.113.10';
+        self::$sessions = [];
+    }
+
+    /** Switches to another visitor, keeping each visitor's $_SESSION apart. */
+    public static function as(string $session, string $ip = '203.0.113.10'): void
+    {
+        self::$sessions[self::$session] = $_SESSION ?? [];
+        self::$session = $session;
+        self::$ip = $ip;
+        $_SESSION = self::$sessions[$session] ?? [];
+    }
+}
+
+/**
+ * A gift card straight in the database, as the issuer stores it.
+ *
+ * @return array{code: string, id: int}
+ */
+function avoucherCard(int $minor = 5000, string $environment = 'live', string $currency = 'EUR', ?Carbon\CarbonInterface $expires = null): array
+{
+    static $unit = 0;
+    $codes = app(Elcreator\aVoucher\Codes\CodeRepository::class);
+    $codes->warmUp();
+    $issued = $codes->create(Elcreator\aVoucher\Codes\CodeType::GIFT_CARD, 'shop', $environment, $expires);
+    $now = Carbon\Carbon::now();
+
+    Illuminate\Support\Facades\DB::table('avoucher_gift_cards')->insert([
+        'code_id' => $issued->id, 'environment' => $environment, 'amount_minor' => $minor, 'currency' => $currency, 'balance_minor' => $minor,
+        'order_source' => 'scommerce', 'order_local_id' => '900', 'line_key' => 'card-' . ++$unit, 'unit_index' => 1, 'customer_id' => null,
+        'event_id' => '0192a4f0-7c1e-7d3a-9b1e-000000000001', 'mailed_at' => null, 'created_at' => $now, 'updated_at' => $now,
+    ]);
+
+    return ['code' => $issued->code, 'id' => $issued->id];
+}
+
+/** @return object the card row with its code */
+function avoucherCardRow(int $codeId): object
+{
+    return Illuminate\Support\Facades\DB::table('avoucher_gift_cards')->where('code_id', $codeId)->first();
+}
+
+function avoucherRedeemer(): Elcreator\aVoucher\Redemption\GiftCardRedeemer
+{
+    return app(Elcreator\aVoucher\Redemption\GiftCardRedeemer::class);
+}
+

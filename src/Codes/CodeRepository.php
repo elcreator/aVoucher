@@ -84,17 +84,30 @@ final class CodeRepository
      */
     public function findUsable(string $code, string $type, string $environment): ?object
     {
+        $row = $this->findActive($code, $type);
+
+        return $row !== null && $row->environment === $environment ? $row : null;
+    }
+
+    /**
+     * An active, unexpired code of the type in either environment, found by its keyed hash
+     * (the lookup compares HMACs, never the clear code). The caller checks the environment.
+     */
+    public function findActive(string $code, string $type): ?object
+    {
         if (CodeGenerator::normalise($code) === '') {
             return null;
         }
 
         $row = DB::table('avoucher_codes')->where('code_hash', $this->vault->hash($code))->first();
 
-        if ($row === null || $row->type !== $type || $row->environment !== $environment || $row->status !== CodeStatus::ACTIVE) {
-            return null;
-        }
+        return $row !== null && $row->type === $type && self::usable($row) ? $row : null;
+    }
 
-        return $row->expires_at !== null && Carbon::parse($row->expires_at)->isPast() ? null : $row;
+    /** Active and not expired. */
+    public static function usable(object $row): bool
+    {
+        return $row->status === CodeStatus::ACTIVE && ($row->expires_at === null || !Carbon::parse($row->expires_at)->isPast());
     }
 
     /** The clear code of a stored row, for the buyer only. */

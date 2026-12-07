@@ -40,6 +40,23 @@ return [
         ],
     ],
 
+    // Paying with a gift card at checkout.
+    'redeem' => [
+        // Minutes a card entered at checkout stays held for that checkout; afterwards the money is free again.
+        'hold_minutes' => (int) env('AVOUCHER_HOLD_MINUTES', 30),
+        // Cards one checkout may combine.
+        'max_cards' => 3,
+        // Failed code entries before every entry is refused, per session and per IP address (sliding window).
+        'attempts' => [
+            'session' => ['max' => 5, 'minutes' => 15],
+            'ip' => ['max' => 20, 'minutes' => 60],
+        ],
+        // Credit the gift card payments of an sCommerce order back onto the cards when the order is cancelled.
+        'credit_on_cancel' => true,
+        // Optional page to pay the rest when the cards do not cover the order; `{order}` is the order identifier.
+        'rest_url' => (string) env('AVOUCHER_REST_URL', ''),
+    ],
+
     'delivery' => [
         // Email the codes as soon as they are issued.
         'mail' => true,

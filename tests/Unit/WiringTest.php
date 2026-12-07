@@ -136,18 +136,41 @@ it('sends mail through evo()->sendmail without the Event Log entry, and reports 
         ->and(Elcreator\aVoucher\Delivery\EvoMailLogGuard::logging())->toBeTrue();
 });
 
-it('loads without aSync or sCommerce and references neither', function () {
+it('loads without aSync or sCommerce; only the bridge namespace uses sCommerce classes', function () {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(avoucherPath('src'), FilesystemIterator::SKIP_DOTS));
+    $bridge = str_replace('\\', '/', avoucherPath('src/SCommerce/'));
 
     foreach ($files as $file) {
-        $code = (string) file_get_contents($file->getPathname());
+        $path = str_replace('\\', '/', $file->getPathname());
+        $code = (string) file_get_contents($path);
 
-        expect($code)->not->toContain('aSync')
-            ->and($code)->not->toContain('Seiger\\');
+        expect($code)->not->toContain('aSync');
+
+        if (!str_starts_with($path, $bridge)) {
+            // Outside the bridge, sCommerce classes appear only as strings of the capability guard.
+            expect($code)->not->toMatch('/^use Seiger\\\\/m')
+                ->and($code)->not->toMatch('/Seiger\\\\sCommerce\\\\[A-Za-z\\\\]+::/')
+                ->and($code)->not->toMatch('/new \\\\?Seiger\\\\/');
+        }
     }
 
     expect(class_exists('Elcreator\aSync\aSyncServiceProvider'))->toBeFalse()
         ->and(class_exists('Seiger\sCommerce\Models\sOrder'))->toBeFalse()
         ->and(json_decode(file_get_contents(avoucherPath('composer.json')), true)['require'])->toHaveKey('elcreator/afina')
         ->and(json_decode(file_get_contents(avoucherPath('composer.json')), true)['suggest'])->toHaveKey('seiger/scommerce');
+});
+
+it('boots on a bare container without sCommerce and loads no class of the bridge', function () {
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/no-scommerce.php')) . ' 2>&1', $out, $code);
+
+    expect($code)->toBe(0)
+        ->and(json_decode(implode("\n", $out), true))->toBe(['declared' => [], 'supported' => false, 'snippets' => ['aVoucherCodes', 'aVoucherGiftCard']]);
+});
+
+it('wires the gift card bridge only on PHP 8.4 with sCommerce present', function () {
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/with-scommerce.php')) . ' 2>&1', $out, $code);
+    $php84 = PHP_VERSION_ID >= 80400;
+
+    expect($code)->toBe(0)
+        ->and(json_decode(implode("\n", $out), true))->toBe(['supported' => $php84, 'wired' => $php84, 'listens' => $php84]);
 });

@@ -1,0 +1,53 @@
+<?php
+
+namespace Elcreator\aVoucher\Redemption;
+
+/**
+ * Extension point for refunds of orders paid by gift card: the money goes back onto the card,
+ * never out as cash. aFina Finance has no refund event yet; a refund subscriber, the sCommerce
+ * cancel listener or a manager action calls this. Idempotent by reference.
+ */
+final class GiftCardRefunds
+{
+    public function __construct(private GiftCardBalance $balance)
+    {
+    }
+
+    /**
+     * Credits up to `amountMinor` of one redemption back (null: all of it still unrefunded).
+     *
+     * @param \Closure(Credit): void|null $ledger writes the shop's refund row in the same transaction
+     */
+    public function creditBack(string $redemptionUuid, ?int $amountMinor, string $reference, string $actor, string $reason = '', ?\Closure $ledger = null): ?Credit
+    {
+        return $this->balance->credit($redemptionUuid, $amountMinor, $reference, $actor, $reason, $ledger);
+    }
+
+    /**
+     * Credits back every gift card payment of an order, in full (`amountMinor` null) or up to an
+     * amount spread over the cards newest payment first. The reference is per redemption.
+     *
+     * @param \Closure(Credit): void|null $ledger
+     * @return list<Credit>
+     */
+    public function creditOrder(string $orderSource, string $orderLocalId, ?int $amountMinor, string $reference, string $actor, string $reason = '', ?\Closure $ledger = null): array
+    {
+        $credits = [];
+        $left = $amountMinor;
+
+        foreach (array_reverse($this->balance->capturedForOrder($orderSource, $orderLocalId)) as $row) {
+            if ($left !== null && $left <= 0) {
+                break;
+            }
+
+            $credit = $this->balance->credit((string) $row->uuid, $left, $reference . '#' . $row->uuid, $actor, $reason, $ledger);
+
+            if ($credit !== null) {
+                $credits[] = $credit;
+                $left = $left === null ? null : $left - $credit->amountMinor;
+            }
+        }
+
+        return $credits;
+    }
+}
