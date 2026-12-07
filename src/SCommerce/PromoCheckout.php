@@ -80,7 +80,10 @@ final class PromoCheckout
         $shipping = 0;
 
         foreach ($this->redeemer->price($basket, $promos) as ['promo' => $promo, 'discount' => $discount]) {
-            if (!PromoRepository::running($promo->promotion)) {
+            // The code itself may have been voided or have expired since it was entered.
+            $code = DB::table('avoucher_codes')->where('id', $promo->use->code_id)->first();
+
+            if (!PromoRepository::running($promo->promotion) || $code === null || !CodeRepository::usable($code)) {
                 throw self::refused(PromoRedeemer::INVALID);
             }
 

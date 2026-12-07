@@ -254,6 +254,41 @@ it('uses a single-use code once; afterwards it answers like an unknown code', fu
         ->and($behindCart->error)->toBe(PromoRedeemer::INVALID);
 });
 
+it('applies a single-use code again in the session that holds it', function () {
+    $promotion = avoucherPromo([], null);
+    [$code] = avoucherPromoCodes($promotion, 1);
+    $redeemer = avoucherPromoRedeemer();
+
+    $first = $redeemer->apply($code);
+    $again = $redeemer->apply($code, avoucherCartOf(5000));
+
+    expect($first->ok())->toBeTrue()
+        ->and($again->ok())->toBeTrue()
+        ->and($again->promo->use->uuid)->toBe($first->promo->use->uuid)
+        ->and($again->preview->totalMinor())->toBe(500)
+        ->and(DB::table('avoucher_promo_uses')->count())->toBe(1)
+        ->and((int) DB::table('avoucher_promo_codes')->value('reserved_count'))->toBe(1)
+        ->and($_SESSION['aVoucher']['promos'])->toBe([$first->promo->use->uuid]);
+});
+
+it('answers a single-use code like an unknown one once its expired reservation was taken by another checkout', function () {
+    $promotion = avoucherPromo([], null);
+    [$code] = avoucherPromoCodes($promotion, 1);
+    $redeemer = avoucherPromoRedeemer();
+    $redeemer->apply($code);
+
+    Carbon::setTestNow(Carbon::now()->addMinutes(31));
+    AvoucherVisitor::as('sess-b');
+    $winner = $redeemer->apply($code);
+    AvoucherVisitor::as('sess-a');
+    $late = $redeemer->apply($code);
+    Carbon::setTestNow();
+
+    expect($winner->ok())->toBeTrue()
+        ->and($late->error)->toBe(PromoRedeemer::INVALID)
+        ->and((int) DB::table('avoucher_promo_codes')->value('reserved_count'))->toBe(1);
+});
+
 it('frees the use of an abandoned checkout when its reservation expires', function () {
     avoucherPromo(['max_uses' => 1]);
     $redeemer = avoucherPromoRedeemer();

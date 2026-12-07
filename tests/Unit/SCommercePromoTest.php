@@ -204,6 +204,24 @@ it('stops the order instead of charging more when the code no longer applies', f
         ->and((float) $order->cost)->toBe(70.0);
 });
 
+it('stops the order when the reserved code was voided or expired after it was entered', function (array $change) {
+    avoucherPromotion();
+    $use = app(PromoRedeemer::class)->apply('SUMMER10')->promo->use;
+    DB::table('avoucher_codes')->where('id', $use->code_id)->update($change);
+    $order = avoucherNewOrder();
+
+    $e = avoucherCaught(fn () => app('events')->dispatch(PromoBridge::BEFORE_CREATE, [['order' => $order, 'data' => [], 'source' => 'storefront']]));
+
+    expect($e)->toBeInstanceOf(PromoRefused::class)
+        ->and($e->errorCode)->toBe(PromoRedeemer::INVALID)
+        ->and((float) $order->cost)->toBe(70.0)
+        // Nothing was confirmed for the order.
+        ->and(app(PromoUsage::class)->find($use->uuid)->order_ref)->toBeNull();
+})->with([
+    'voided' => [['status' => 'void']],
+    'expired' => [fn () => ['expires_at' => Carbon::now()->subMinute()]],
+]);
+
 it('applies nothing to an order without codes in the session', function () {
     avoucherPromotion();
 

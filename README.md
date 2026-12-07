@@ -299,6 +299,11 @@ by checkouts in progress). Its available balance is the difference.
 
   Two parallel checkouts therefore cannot spend more than the balance, and a double submit pays once. Inside
   transactions the card row is also locked (`SELECT … FOR UPDATE`).
+- **Never more than the order owes.** Each card's debit runs in a transaction that first locks the order row, then the
+  card row (always in that order, so payments do not deadlock), and reads again what the order still owes from the
+  ledger. The card pays at most that, whatever the request said. Two tabs paying one order with different cards
+  therefore pay it once: the second card pays nothing, its hold is released, and the method answers
+  `GIFTCARD_NOTHING_DUE`. The same holds when another method paid part of the order after the request was made.
 - **Card checks at capture.** A card voided or expired during checkout pays nothing, and its hold is released.
 
 `avoucher_journal` logs `reserved`, `released`, `expired`, `redeemed` and `credited` with ids and amounts.
@@ -421,7 +426,8 @@ answer (HTTP 422, `PROMO_INVALID`). So does an entry blocked by the brute-force 
 `PROMO_NOT_STACKABLE` or `PROMO_TOO_MANY`. The field checks the code against the current cart and shows the saving. The
 order total in the cart itself is not lowered (see [Limits of the sCommerce hook](#limits-of-the-scommerce-hook)).
 
-Entering the same code again changes nothing, so the discount never doubles.
+Entering the same code again changes nothing, so the discount never doubles. This holds for a single-use code too: the
+session's own reservation does not make it look used up.
 
 ### How the discount reaches the order
 
@@ -440,8 +446,8 @@ attributes":
   the tax data is left as the listener wrote it, `tax_adjusted` is false, and a warning is logged. Line prices and the
   subtotals stay undiscounted.
 
-When the order is placed, every code is checked again against the order. This covers the window, the rules on the final
-lines and the delivery, the per-customer limit with the guest's email, and the reservation. If a code no longer applies,
+When the order is placed, every code is checked again against the order. This covers the window, the code itself (voided
+or expired since it was entered), the rules on the final lines and the delivery, the per-customer limit with the guest's email, and the reservation. If a code no longer applies,
 the order is not saved and the customer gets the reason. The hook throws an `InvalidArgumentException`, which sCommerce
 answers for checkout and quick orders alike. A customer is never charged more than the discount they were shown. The
 `s_orders.meta` column (sCommerce migrations) is required; without it, codes are refused.
