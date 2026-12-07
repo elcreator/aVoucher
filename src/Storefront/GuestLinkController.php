@@ -14,7 +14,7 @@ final class GuestLinkController
     {
     }
 
-    public function __invoke(string $token): Response
+    public function __invoke(#[\SensitiveParameter] string $token): Response
     {
         $data = $this->storefront->guest($token);
         $html = $this->views->make(self::VIEW, ['valid' => $data !== null, 'cards' => $data['cards'] ?? [], 'pending' => $data['pending'] ?? false])->render();

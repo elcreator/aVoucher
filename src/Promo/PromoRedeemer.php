@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\Keys;
+use Elcreator\aVoucher\Hooks\CodeRejected;
 use Elcreator\aVoucher\Redemption\AttemptLimiter;
 use Elcreator\aVoucher\Redemption\CheckoutSession;
 use Illuminate\Support\Facades\DB;
@@ -47,8 +48,25 @@ final class PromoRedeemer
     ) {
     }
 
-    /** @param Basket|null $cart the current cart when known: the code is checked against it and a preview returned */
+    /**
+     * Every refusal also fires `aVoucher.CodeRejected` (without the code).
+     *
+     * @param Basket|null $cart the current cart when known: the code is checked against it and a preview returned
+     */
     public function apply(#[\SensitiveParameter] string $code, ?Basket $cart = null): PromoApplyResult
+    {
+        $reason = null;
+        $result = $this->attempt($code, $cart, $reason);
+
+        if (!$result->ok()) {
+            CodeRejected::fire(CodeRejected::PROMO, $reason ?? CodeRejected::reason((string) $result->error), $this->session->ip());
+        }
+
+        return $result;
+    }
+
+    /** @param string|null $reason set to the finer reason of a `PROMO_INVALID` answer */
+    private function attempt(#[\SensitiveParameter] string $code, ?Basket $cart, ?string &$reason): PromoApplyResult
     {
         $sessionId = $this->session->id();
         $ip = $this->session->ip();
@@ -86,6 +104,13 @@ final class PromoRedeemer
             if ($allowed && $row === null) {
                 $this->limiter->fail($sessionId, $ip);
             }
+
+            $reason = match (true) {
+                !$allowed => CodeRejected::RATE_LIMITED,
+                $promotion === null => CodeRejected::UNKNOWN,
+                $sessionId === '' => CodeRejected::NO_SESSION,
+                default => CodeRejected::UNAVAILABLE,
+            };
 
             return PromoApplyResult::refused(self::INVALID);
         }

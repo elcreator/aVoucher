@@ -8,6 +8,7 @@ use Elcreator\aVoucher\Redemption\Credit;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
 use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Psr\Log\LoggerInterface;
 use Seiger\sCommerce\Payment\LedgerEntry;
 use Seiger\sCommerce\Payment\PaymentFlow;
@@ -35,6 +36,19 @@ final class OrderRefunds
      * @return list<Credit>
      */
     public function refund(Model $order, ?int $amountMinor, string $reference, string $actor, string $reason = ''): array
+    {
+        return DB::transaction(function () use ($order, $amountMinor, $reference, $actor, $reason): array {
+            // The order row first, as the debit takes it (GiftCardCheckout): a refund and a payment of
+            // one order queue instead of deadlocking. Then the order's cards in ascending id, then each
+            // redemption. A soft-deleted order is locked and credited too.
+            (new $this->orderModel())->newQuery()->withoutGlobalScopes()->whereKey($order->getKey())->lockForUpdate()->first();
+
+            return $this->credit($order, $amountMinor, $reference, $actor, $reason);
+        });
+    }
+
+    /** @return list<Credit> */
+    private function credit(Model $order, ?int $amountMinor, string $reference, string $actor, string $reason): array
     {
         $environment = GiftCardCheckout::environment($order);
 

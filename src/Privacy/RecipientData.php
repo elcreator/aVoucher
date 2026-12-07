@@ -65,8 +65,20 @@ final class RecipientData
         return $out;
     }
 
-    /** Deletes the recipient data; the cards stay valid. Returns the number of cards affected. */
-    public function erase(string $email, string $actor, string $reason): int
+    /** How many cards hold data for the recipient with this email; nothing is decrypted. */
+    public function count(string $email): int
+    {
+        $email = Recipient::email($email);
+
+        return $email === null ? 0 : DB::table('avoucher_recipients')->where('email_index', $this->index($email))->count();
+    }
+
+    /**
+     * Deletes the recipient data; the cards stay valid. Returns the number of cards affected.
+     *
+     * @param string|null $erasureId the id of a wider erasure this one belongs to (aFina's), kept in the journal
+     */
+    public function erase(string $email, string $actor, string $reason, ?string $erasureId = null): int
     {
         if (trim($actor) === '' || trim($reason) === '') {
             throw new \InvalidArgumentException('Erasure needs an actor and a reason.');
@@ -76,7 +88,8 @@ final class RecipientData
 
         foreach ($this->rows($email) as $row) {
             $count += DB::table('avoucher_recipients')->where('code_id', $row->code_id)->delete();
-            $this->journal->record((int) $row->code_id, 'recipient_erased', $actor, ['reason' => mb_substr($reason, 0, 191)]);
+            $this->journal->record((int) $row->code_id, 'recipient_erased', $actor, ['reason' => mb_substr($reason, 0, 191)]
+                + ($erasureId === null || $erasureId === '' ? [] : ['erasure_id' => mb_substr($erasureId, 0, 64)]));
         }
 
         return $count;

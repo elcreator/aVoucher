@@ -28,9 +28,11 @@ use Elcreator\aVoucher\GiftCards\GiftCardRepository;
 use Elcreator\aVoucher\GiftCards\GiftCardSettings;
 use Elcreator\aVoucher\GiftCards\GiftCardSubscriber;
 use Elcreator\aVoucher\GiftCards\GiftCardVoids;
+use Elcreator\aVoucher\Hooks\EdgeBypass;
 use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Orders\OrderSource;
 use Elcreator\aVoucher\Privacy\RecipientData;
+use Elcreator\aVoucher\Privacy\SubjectListener;
 use Elcreator\aVoucher\Promo\DiscountCalculator;
 use Elcreator\aVoucher\Promo\PromoRedeemer;
 use Elcreator\aVoucher\Promo\PromoRepository;
@@ -67,6 +69,10 @@ class aVoucherServiceProvider extends ServiceProvider
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
     public const VERSION = '0.5.0';
+
+    /** String events aVoucher answers; it fires `aVoucher.CodeRejected` (Hooks\CodeRejected). */
+    public const COLLECT_BYPASS = 'aCloudflare.CollectBypass';
+    public const SUBJECT_DATA = 'evo.SubjectData';
 
     /** aFina Finance internal payment source of card payments: PaymentCaptured `provider` and `method_code`. */
     public const PAYMENT_SOURCE = 'giftcard';
@@ -266,6 +272,7 @@ class aVoucherServiceProvider extends ServiceProvider
         }
 
         $this->registerSnippets();
+        $this->registerSoftListeners();
 
         if (self::scommerceSupported()) {
             GiftCardBridge::register($this->app);
@@ -276,6 +283,23 @@ class aVoucherServiceProvider extends ServiceProvider
         }
 
         $this->registerMcpTools();
+    }
+
+    /**
+     * Answers to string events of packages aVoucher never requires (aCloudflare, and aFina's shared
+     * data subject requests); nobody fires them unless those packages exist. Once per container.
+     */
+    private function registerSoftListeners(): void
+    {
+        if (!$this->app->bound('events') || $this->app->bound(EdgeBypass::class)) {
+            return;
+        }
+
+        $app = $this->app;
+        $app->instance(EdgeBypass::class, new EdgeBypass());
+        $events = $app->make('events');
+        $events->listen(self::COLLECT_BYPASS, $app->make(EdgeBypass::class));
+        $events->listen(self::SUBJECT_DATA, new SubjectListener(static fn (): RecipientData => $app->make(RecipientData::class)));
     }
 
     /**

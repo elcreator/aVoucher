@@ -32,7 +32,7 @@ final class GuestLinks
     }
 
     /** @return array{source: string, order: string, environment: string, expires: int}|null null for a foreign, altered or expired token */
-    public function verify(string $token): ?array
+    public function verify(#[\SensitiveParameter] string $token): ?array
     {
         $parts = strlen($token) <= self::MAX_TOKEN ? explode('.', $token) : [];
 
@@ -50,7 +50,7 @@ final class GuestLinks
         return ['source' => $data['s'], 'order' => $data['o'], 'environment' => $data['e'], 'expires' => $data['x']];
     }
 
-    public function url(string $siteUrl, string $token): string
+    public function url(string $siteUrl, #[\SensitiveParameter] string $token): string
     {
         return rtrim($siteUrl, '/') . '/' . self::PATH . $token;
     }
