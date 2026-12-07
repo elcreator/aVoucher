@@ -305,6 +305,34 @@ it('never answers with a full code, wherever one is planted', function () {
         ->and($json)->toContain('[code]');
 });
 
+it('shows ids in the journal as they are and masks codes in any field', function () {
+    $card = avoucherCard(5000);
+    avoucherMcpShop();
+    $uuid = (string) DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid');
+    $redemption = '7c3e4a5b-7d3a-4b2e-9b4e-a83c672c8722';
+    $order = '5f3c2b7e-4d6a-4c8e-a830-671c872215e9';
+    $lower = strtolower($card['code']);
+    DB::table('avoucher_journal')->insert([
+        ['code_id' => $card['id'], 'action' => 'redeemed', 'actor' => 'avoucher', 'created_at' => Carbon::now(), 'data' => json_encode([
+            'redemption' => $redemption, 'amount_minor' => 1000, 'order_source' => 'scommerce', 'order_local_id' => $order])],
+        ['code_id' => $card['id'], 'action' => 'note', 'actor' => 'mcp:' . $card['code'], 'created_at' => Carbon::now(), 'data' => json_encode([
+            'redemption' => $card['code'], 'credit' => $lower, 'batch' => 'x', 'order_local_id' => 'A-' . $card['code'], 'order_source' => $lower,
+            'reason' => "order {$order} ref 9876543298765432, card {$card['code']}"])],
+    ]);
+
+    $void = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid, 'reason' => "refund of order {$order} (ref 9876543298765432)", 'confirm' => true]);
+    $journal = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0]['journal'];
+    [$redeemed, $note, $voided] = array_slice($journal, -3);
+
+    expect($void['ok'])->toBeTrue()
+        ->and($redeemed['data'])->toBe(['redemption' => $redemption, 'amount_minor' => 1000, 'order_source' => 'scommerce', 'order_local_id' => $order])
+        ->and($note['actor'])->toBe('mcp:[code]')
+        ->and($note['data'])->toBe(['redemption' => '[code]', 'credit' => '[code]', 'batch' => 'x', 'order_local_id' => '[code]', 'order_source' => '[code]',
+            'reason' => "order {$order} ref 9876543298765432, card [code]"])
+        ->and($voided['data'])->toBe(['reason' => "refund of order {$order} (ref 9876543298765432)"])
+        ->and(DB::table('avoucher_journal')->where('action', 'voided')->value('data'))->toContain($order)->toContain('9876543298765432');
+});
+
 it('refuses writes on an eMCP that cannot gate them, but still reads', function () {
     Compat::$missing = ['WritesSite', 'DestructiveSite'];
 
