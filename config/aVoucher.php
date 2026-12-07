@@ -69,6 +69,13 @@ return [
         'generate_max' => 10000,
     ],
 
+    // aVoucher tools for AI agents, offered through eMCP (evolution-cms/emcp) when it is installed.
+    'mcp' => [
+        'enabled' => (bool) env('AVOUCHER_MCP', true),
+        // eMCP server handle the tools join.
+        'server' => 'content',
+    ],
+
     'delivery' => [
         // Email the codes as soon as they are issued.
         'mail' => true,

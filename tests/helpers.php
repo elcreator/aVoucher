@@ -76,6 +76,8 @@ function avoucherBoot(array $config = [], bool $register = true): Container
     AvoucherTestCore::$mails = [];
     AvoucherTestCore::$mailResult = true;
     AvoucherTestCore::$webUser = 0;
+    AvoucherTestCore::$manager = 0;
+    AvoucherTestCore::$permissions = [];
     $_SESSION = [];
 
     $files = glob(AVOUCHER_AFINA_PATH . '/database/migrations/*.php') ?: [];

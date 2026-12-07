@@ -37,6 +37,12 @@ final class AvoucherTestCore
 
     public static int $webUser = 0;
 
+    /** The manager eMCP runs a tool call as, and that manager's permissions. */
+    public static int $manager = 0;
+
+    /** @var list<string> */
+    public static array $permissions = [];
+
     public function getInstance(): self
     {
         return self::$instance ??= new self();
@@ -64,7 +70,16 @@ final class AvoucherTestCore
 
     public function getLoginUserID(string $context = ''): int
     {
-        return $context === 'web' ? self::$webUser : 0;
+        return match ($context) {
+            'web' => self::$webUser,
+            'mgr' => self::$manager,
+            default => 0,
+        };
+    }
+
+    public function hasPermission($pm, $context = ''): int
+    {
+        return (int) in_array($pm, self::$permissions, true);
     }
 
     public function sendmail($params = [], $msg = '', $files = []): bool
