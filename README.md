@@ -60,9 +60,9 @@ Cards are issued only for a **fully paid** order:
   order source than `delivery.order_source` is skipped (`other_source`).
 - A manager who marks an order paid in sCommerce therefore issues its cards, as a manual payment would.
 
-The events only name the order; the order itself is always loaded from the shop through `OrderProviderInterface`. If
-that interface is not bound, aVoucher uses the bound aFina sCommerce adapter. If neither is bound, the delivery fails
-with `ORDER_SOURCE_MISSING` (no fatal error).
+The events only name the order; the order itself is always loaded from the shop through `OrderProviderInterface`.
+aFina binds it to its sCommerce adapter when sCommerce is installed, unless another order source bound it first. If
+it is not bound, the delivery fails with `ORDER_SOURCE_MISSING` (no fatal error).
 
 Each consumer installs an allowlist minimisation policy, unless the operator configured one for the same consumer id.
 The policy passes only `/allocations/*/commerce_source`, `/allocations/*/order_local_id`, `/ledger_kind` and
