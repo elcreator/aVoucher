@@ -6,10 +6,11 @@ use Elcreator\aFina\Privacy\SharedSubject;
 
 /**
  * aVoucher's answer to `evo.SubjectData {action, subject: {email, user_id, external_ids}, dry_run}`,
- * which aFina's `afina:subject:*` commands fire: the gift card recipient data held for the
+ * which aFina's `afina:subject:*` commands fire: only the gift card recipient data held under the
  * subject's email, as `{package, locations, found, exported?, erased?}`, or null when there is
- * none. aVoucher holds no data by user id or external id. Export and erase are answered only while
- * the owner switched on aFina's `privacy.shared_subject`, whoever fires the event.
+ * none. Export and erase are answered only while the owner switched on aFina's
+ * `privacy.shared_subject`, whoever fires the event. The export leaves out the cards' last 4
+ * characters: no part of a code goes through an event.
  */
 final class SubjectListener
 {
@@ -44,7 +45,7 @@ final class SubjectListener
         $dryRun = ($payload['dry_run'] ?? true) !== false;
 
         if ($action === 'export' && !$dryRun) {
-            $answer['exported'] = $data->export($email);
+            $answer['exported'] = array_map(static fn (array $row) => array_diff_key($row, ['code_last4' => true]), $data->export($email));
         }
 
         if ($action === 'erase' && !$dryRun) {

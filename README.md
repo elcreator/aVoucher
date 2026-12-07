@@ -175,7 +175,9 @@ name is stored.
 
 With aFina K30+, `afina:subject:find|export|erase --email=ann@example.com` covers aVoucher too: aVoucher answers the
 string event `evo.SubjectData` for the recipient data held under that email (see
-[Events for external listeners](#events-for-external-listeners)). It holds nothing by user id or external id.
+[Events for external listeners](#events-for-external-listeners)). It answers only for that recipient data. The link
+of a card to the buyer's customer id (`avoucher_gift_cards.customer_id`, for the account list) and the keyed customer
+hashes of promo code uses are not covered.
 
 ## Test payments
 
@@ -627,14 +629,15 @@ With an aFina older than K30, `aVoucher.CodeRejected` is not fired and export an
     concurrent checkout.
 
   The customer still gets one answer for `unknown`, `rate_limited`, `no_session` and `unavailable` (see
-  [Brute-force protection](#brute-force-protection)). `ip` is the address the attempt limiter counts, from the request
-  (`request()->ip()`, so configure trusted proxies); null when unknown. `at` is the UTC time in the protocol format
+  [Brute-force protection](#brute-force-protection)). `ip` is the address the attempt limiter counts: `request()->ip()`, so
+  configure trusted proxies, and `REMOTE_ADDR` only where no request object exists; null when unknown. `at` is the UTC time in the protocol format
   (`2026-12-07T10:00:00.000Z`). A listener that throws is skipped and never changes the answer to the customer.
 - **`evo.SubjectData`** `{action: find|export|erase, subject: {email, user_id, external_ids[]}, dry_run}` comes from
-  aFina's `afina:subject:*` commands. aVoucher answers for the gift card recipient data held under `subject.email` and
-  answers null when it holds none.
+  aFina's `afina:subject:*` commands. aVoucher answers only for the gift card recipient data held under
+  `subject.email`, and answers null when it holds none.
   - `find` always counts (`found`); nothing is decrypted.
-  - `export` adds the data under `exported`, as `RecipientData::export()` returns it.
+  - `export` adds the data under `exported`: name, email and message per card, as `RecipientData::export()` returns
+    it but without the card's last 4 characters.
   - `erase` with `dry_run: false` deletes it and answers `erased`. It needs `actor` and `reason`, and keeps aFina's
     `erasure_id` in the journal. A missing `dry_run` counts as a dry run. Without an actor or a reason the listener
     throws, and aFina lists the package as failed.

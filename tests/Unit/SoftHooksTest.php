@@ -180,8 +180,9 @@ it('answers evo.SubjectData find for the recipient email through the aFina kerne
         ->and($noEmail)->toBe([]);
 });
 
-it('exports the recipient data through evo.SubjectData only while the kernel switch is on', function () {
-    avoucherRecipientCard();
+it('exports the recipient data through evo.SubjectData only while the kernel switch is on, without any part of the code', function () {
+    $id = avoucherRecipientCard();
+    $code = DB::table('avoucher_codes')->where('id', $id)->first();
     $subject = SharedSubject::subject('ann@example.test', null, []);
     $direct = fn () => $this->app->make('events')->dispatch('evo.SubjectData', [['action' => 'export', 'subject' => $subject, 'dry_run' => false]]);
 
@@ -197,7 +198,10 @@ it('exports the recipient data through evo.SubjectData only while the kernel swi
         ->and($on[0]['package'])->toBe('aVoucher')
         ->and($on[0]['found'])->toBe(1)
         ->and($on[0]['exported'])->toHaveCount(1)
-        ->and($on[0]['exported'][0])->toMatchArray(['name' => 'Ann', 'email' => 'ann@example.test', 'message' => 'Enjoy']);
+        ->and($on[0]['exported'][0])->toBe(['name' => 'Ann', 'email' => 'ann@example.test', 'message' => 'Enjoy'])
+        ->and(json_encode($on))->not->toContain((string) $code->code_last4)
+        // The package's own export still names the card by its last 4.
+        ->and(app(RecipientData::class)->export('ann@example.test')[0]['code_last4'])->toBe((string) $code->code_last4);
 });
 
 it('erases through evo.SubjectData only with the switch on, a forced run, an actor and a reason', function () {
@@ -268,8 +272,12 @@ it('keeps the guest link token out of logs and exception traces', function () {
         ->and($token)->not->toBe('')
         ->and(json_encode($logs->records))->not->toContain($token)
         ->and((string) $failure)->not->toContain($token)
-        ->and($args)->not->toContain($token)
-        ->and($args)->toContain(SensitiveParameterValue::class);
+        ->and($args)->not->toContain($token);
+
+    // With zend.exception_ignore_args on (the production default) traces carry no arguments at all.
+    if (!ini_get('zend.exception_ignore_args')) {
+        expect($args)->toContain(SensitiveParameterValue::class);
+    }
 
     foreach ([[GuestLinkController::class, '__invoke', 0], [Storefront::class, 'guest', 0], [GuestLinks::class, 'verify', 0], [GuestLinks::class, 'url', 1]] as [$class, $method, $position]) {
         expect((new ReflectionMethod($class, $method))->getParameters()[$position]->getAttributes(SensitiveParameter::class))->toHaveCount(1);
