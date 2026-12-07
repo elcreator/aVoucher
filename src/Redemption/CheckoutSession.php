@@ -3,8 +3,8 @@
 namespace Elcreator\aVoucher\Redemption;
 
 /**
- * The visitor's side of a checkout: the session id, the client IP address and the holds of the
- * session. The session keeps only hold ids, never a code.
+ * The visitor's side of a checkout: the session id, the client IP address, and the gift card
+ * holds and promo uses of the session. The session keeps only their ids, never a code.
  */
 final class CheckoutSession
 {
@@ -53,16 +53,41 @@ final class CheckoutSession
         $_SESSION[self::KEY]['giftcards'] = array_values(array_diff($this->holds(), $uuids));
     }
 
-    /** A one-time message for the next page (forms without JavaScript). */
-    public function flash(?array $message): void
+    /** @return list<string> promo use ids, oldest first */
+    public function promos(): array
     {
-        $_SESSION[self::KEY]['flash'] = $message;
+        $uses = $_SESSION[self::KEY]['promos'] ?? [];
+
+        return is_array($uses) ? array_values(array_filter($uses, 'is_string')) : [];
     }
 
-    public function pullFlash(): ?array
+    public function addPromo(string $uuid): void
     {
-        $message = $_SESSION[self::KEY]['flash'] ?? null;
-        unset($_SESSION[self::KEY]['flash']);
+        $uses = $this->promos();
+
+        if (!in_array($uuid, $uses, true)) {
+            $uses[] = $uuid;
+        }
+
+        $_SESSION[self::KEY]['promos'] = $uses;
+    }
+
+    /** @param list<string> $uuids */
+    public function forgetPromos(array $uuids): void
+    {
+        $_SESSION[self::KEY]['promos'] = array_values(array_diff($this->promos(), $uuids));
+    }
+
+    /** A one-time message for the next page (forms without JavaScript); `$slot` keeps the gift card and promo fields apart. */
+    public function flash(?array $message, string $slot = 'flash'): void
+    {
+        $_SESSION[self::KEY][$slot] = $message;
+    }
+
+    public function pullFlash(string $slot = 'flash'): ?array
+    {
+        $message = $_SESSION[self::KEY][$slot] ?? null;
+        unset($_SESSION[self::KEY][$slot]);
 
         return is_array($message) ? $message : null;
     }

@@ -9,7 +9,7 @@ namespace Elcreator\aVoucher\Codes;
 final class CodeType
 {
     public const GIFT_CARD = 'gift_card';
-    /** Reserved for promo codes (a later card); nothing issues it yet. */
+    /** A promo code: a discount on the price before tax, never a payment. */
     public const PROMO = 'promo';
 
     public const ALL = [self::GIFT_CARD, self::PROMO];

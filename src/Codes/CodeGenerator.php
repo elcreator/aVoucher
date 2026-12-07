@@ -38,6 +38,28 @@ final class CodeGenerator
         return $prefix === '' ? $grouped : $prefix . '-' . $grouped;
     }
 
+    /**
+     * A code a person chose (a public promo code): letters A-Z and digits, optionally separated by
+     * spaces, hyphens or underscores, 4 to 32 characters once normalised. Anything else is refused
+     * rather than silently dropped, so `ÉTÉ10` never becomes `T10`.
+     */
+    public static function normaliseChosen(string $code): string
+    {
+        $code = trim($code);
+
+        if (!preg_match('/^[0-9A-Za-z][0-9A-Za-z _-]*$/', $code)) {
+            throw new \InvalidArgumentException('A chosen code uses only the letters A-Z and digits (spaces, - and _ are ignored).');
+        }
+
+        $normal = self::normalise($code);
+
+        if (strlen($normal) < 4 || strlen($normal) > self::MAX_LENGTH) {
+            throw new \InvalidArgumentException('A chosen code is 4 to 32 letters and digits long.');
+        }
+
+        return $normal;
+    }
+
     /** What the customer typed, as stored: uppercase, separators and spaces dropped. */
     public static function normalise(string $code): string
     {

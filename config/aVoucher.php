@@ -57,6 +57,16 @@ return [
         'rest_url' => (string) env('AVOUCHER_REST_URL', ''),
     ],
 
+    // Promo codes: a discount on the price before tax, never a payment.
+    'promo' => [
+        // Minutes a code entered at checkout keeps its reserved use; once the order exists, the use waits for payment or cancellation.
+        'hold_minutes' => (int) env('AVOUCHER_PROMO_HOLD_MINUTES', 30),
+        // Codes one order may combine; only promotions marked stackable combine at all.
+        'max_codes' => 3,
+        // Upper bound of single-use codes per avoucher:promo:generate run.
+        'generate_max' => 10000,
+    ],
+
     'delivery' => [
         // Email the codes as soon as they are issued.
         'mail' => true,
