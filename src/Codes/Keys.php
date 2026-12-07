@@ -67,6 +67,12 @@ final class Keys
         return $this->derive('avoucher/checkout-session/v1');
     }
 
+    /** Keys the customer identity (user id, email or session) of per-customer promo limits. */
+    public function customers(): string
+    {
+        return $this->derive('avoucher/promo-customer/v1');
+    }
+
     private function derive(string $purpose): string
     {
         return hash_hkdf('sha256', $this->master, 32, $purpose);

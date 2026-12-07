@@ -56,6 +56,40 @@ final class CodeRepository
             }
         }
 
+        return $this->insert($code, $hash, $type, $issuer, $environment, $expiresAt, $journal);
+    }
+
+    /**
+     * Inserts a code a person chose, such as a public promo code `SUMMER10`. It is stored like
+     * any code (keyed hash, sealed copy, last 4); a code that already exists is refused.
+     *
+     * @param array<string, scalar|null> $journal
+     * @throws DuplicateCode when the normalised code is taken by any code
+     */
+    public function createChosen(#[\SensitiveParameter] string $code, string $type, string $issuer, string $environment, ?CarbonInterface $expiresAt, array $journal = []): IssuedCode
+    {
+        if (!in_array($type, CodeType::ALL, true) || !in_array($environment, [self::LIVE, self::TEST], true)) {
+            throw new \InvalidArgumentException('Unknown code type or environment.');
+        }
+
+        $code = CodeGenerator::normaliseChosen($code);
+        $hash = $this->vault->hash($code);
+
+        if (DB::table('avoucher_codes')->where('code_hash', $hash)->exists()) {
+            throw new DuplicateCode('This code exists already.');
+        }
+
+        try {
+            return $this->insert($code, $hash, $type, $issuer, $environment, $expiresAt, $journal);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Another process inserted the same code meanwhile; the unique hash refused ours.
+            throw DB::table('avoucher_codes')->where('code_hash', $hash)->exists() ? new DuplicateCode('This code exists already.') : $e;
+        }
+    }
+
+    /** @param array<string, scalar|null> $journal */
+    private function insert(string $code, string $hash, string $type, string $issuer, string $environment, ?CarbonInterface $expiresAt, array $journal): IssuedCode
+    {
         $uuid = (string) Str::uuid();
         $now = Carbon::now();
         $last4 = CodeVault::last4($code);

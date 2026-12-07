@@ -2,7 +2,7 @@
 
 /**
  * Boots the aVoucher provider in a fresh process with the sCommerce stubs and a stand-in order
- * model, and prints whether the capability guard wired the gift card bridge (PHP 8.4 only).
+ * model, and prints whether the capability guards wired the gift card and promo bridges (PHP 8.4 only).
  */
 
 namespace {
@@ -17,9 +17,23 @@ namespace Seiger\sCommerce\Models {
     }
 }
 
+namespace Seiger\sCommerce {
+    /** Feature detection as sCommerce documents it. */
+    class sCommerce
+    {
+        public const INTEGRATION_EVENTS_VERSION = 1;
+
+        public static function supportsIntegration(string $feature): bool
+        {
+            return $feature === 'order-events';
+        }
+    }
+}
+
 namespace {
     use Elcreator\aVoucher\aVoucherServiceProvider;
     use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
+    use Elcreator\aVoucher\SCommerce\PromoCheckout;
     use Illuminate\Config\Repository;
     use Illuminate\Container\Container;
     use Illuminate\Events\Dispatcher;
@@ -37,5 +51,7 @@ namespace {
         'supported' => aVoucherServiceProvider::scommerceSupported(),
         'wired' => $app->bound(GiftCardCheckout::class),
         'listens' => $app->make('events')->hasListeners('sCommerce.OrderCancelled'),
+        'promo' => aVoucherServiceProvider::promoSupported() && $app->bound(PromoCheckout::class),
+        'promoListens' => $app->make('events')->hasListeners('sCommerce.BeforeOrderCreate') && $app->make('events')->hasListeners('sCommerce.OrderPaymentStatusChanged'),
     ]);
 }

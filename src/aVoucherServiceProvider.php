@@ -11,6 +11,10 @@ use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Codes\Keys;
 use Elcreator\aVoucher\Codes\KeyStore;
 use Elcreator\aVoucher\Console\GiftCardsCommand;
+use Elcreator\aVoucher\Console\PromoCreateCommand;
+use Elcreator\aVoucher\Console\PromoDisableCommand;
+use Elcreator\aVoucher\Console\PromoGenerateCommand;
+use Elcreator\aVoucher\Console\PromoStatsCommand;
 use Elcreator\aVoucher\Console\RecipientEraseCommand;
 use Elcreator\aVoucher\Console\ReleaseHoldsCommand;
 use Elcreator\aVoucher\Delivery\CardPresenter;
@@ -26,6 +30,11 @@ use Elcreator\aVoucher\GiftCards\GiftCardVoids;
 use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Orders\OrderSource;
 use Elcreator\aVoucher\Privacy\RecipientData;
+use Elcreator\aVoucher\Promo\DiscountCalculator;
+use Elcreator\aVoucher\Promo\PromoRedeemer;
+use Elcreator\aVoucher\Promo\PromoRepository;
+use Elcreator\aVoucher\Promo\PromoSettings;
+use Elcreator\aVoucher\Promo\PromoUsage;
 use Elcreator\aVoucher\Privacy\RecipientResolver;
 use Elcreator\aVoucher\Redemption\AttemptLimiter;
 use Elcreator\aVoucher\Redemption\CheckoutSession;
@@ -34,10 +43,13 @@ use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
 use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
+use Elcreator\aVoucher\SCommerce\PromoBridge;
 use Elcreator\aVoucher\Storefront\CodesSnippet;
 use Elcreator\aVoucher\Storefront\GiftCardController;
 use Elcreator\aVoucher\Storefront\GiftCardSnippet;
 use Elcreator\aVoucher\Storefront\GuestLinkController;
+use Elcreator\aVoucher\Storefront\PromoController;
+use Elcreator\aVoucher\Storefront\PromoSnippet;
 use Elcreator\aVoucher\Storefront\Storefront;
 use EvolutionCMS\ServiceProvider;
 use Illuminate\Contracts\Container\Container;
@@ -45,15 +57,15 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
 use Psr\Log\LoggerInterface;
 
 /**
- * Gift cards (and later promo codes) on the aFina kernel. Issuing reaches the shop only through
- * aFina's order provider bindings; paying with a card at checkout is the sCommerce bridge, wired
- * only behind the capability check.
+ * Gift cards and promo codes on the aFina kernel. Issuing reaches the shop only through aFina's
+ * order provider bindings; paying with a card and discounting an order by a promo code are
+ * sCommerce bridges, each wired only behind its own capability check.
  */
 class aVoucherServiceProvider extends ServiceProvider
 {
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
-    public const VERSION = '0.2.0';
+    public const VERSION = '0.3.0';
 
     /** Classes the gift card payment needs; the bridge is wired only when all exist (and PHP 8.4). */
     public const SCOMMERCE_CLASSES = [
@@ -64,6 +76,12 @@ class aVoucherServiceProvider extends ServiceProvider
         'Seiger\sCommerce\Interfaces\InstallmentPaymentMethodInterface',
         // aFina's sCommerce payment bridge (K18): its ledger amount helpers.
         'Elcreator\aFina\SCommerce\Payments\SCommerceLedger',
+    ];
+
+    /** Classes the promo code bridge needs besides sCommerce's order events. */
+    public const SCOMMERCE_PROMO_CLASSES = [
+        'Seiger\sCommerce\Models\sOrder',
+        'Seiger\sCommerce\sCommerce',
     ];
 
     public function register(): void
@@ -145,6 +163,36 @@ class aVoucherServiceProvider extends ServiceProvider
                 }
             },
         ));
+        $this->app->singleton(PromoSettings::class, static fn ($app) => PromoSettings::fromConfig((array) $app['config']->get('cms.settings.' . self::NAME, [])));
+        $this->app->singleton(DiscountCalculator::class);
+        $this->app->singleton(PromoUsage::class);
+        $this->app->singleton(PromoRepository::class);
+        $this->app->singleton(PromoRedeemer::class, static fn ($app) => new PromoRedeemer(
+            $app->make(CodeRepository::class),
+            $app->make(PromoRepository::class),
+            $app->make(PromoUsage::class),
+            $app->make(DiscountCalculator::class),
+            $app->make(AttemptLimiter::class),
+            $app->make(CheckoutSession::class),
+            $app->make(PromoSettings::class),
+            static fn () => $app->make(Keys::class),
+            static fn (): int => (int) evo()->getLoginUserID('web'),
+        ));
+        $cart = static fn ($app): ?\Closure => $app->bound(PromoRedeemer::CART) ? $app->make(PromoRedeemer::CART) : null;
+        $this->app->bind(PromoController::class, static fn ($app) => new PromoController($app->make(PromoRedeemer::class), $cart($app)));
+        $this->app->bind(PromoSnippet::class, static fn ($app) => new PromoSnippet(
+            $app->make(PromoRedeemer::class),
+            $app->make(ViewFactory::class),
+            static fn (): string => (string) evo()->getConfig('site_url', '/'),
+            static function (): string {
+                try {
+                    return function_exists('csrf_token') ? (string) csrf_token() : '';
+                } catch (\Throwable) {
+                    return '';
+                }
+            },
+            $cart($app),
+        ));
         $this->app->singleton(Storefront::class);
         $this->app->singleton(ManagerActions::class, static fn ($app) => new ManagerActions(
             $app->make(GiftCardRepository::class),
@@ -195,7 +243,8 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadViewsFrom(dirname(__DIR__) . '/views', self::NAME);
-        $this->commands([GiftCardsCommand::class, RecipientEraseCommand::class, ReleaseHoldsCommand::class]);
+        $this->commands([GiftCardsCommand::class, RecipientEraseCommand::class, ReleaseHoldsCommand::class,
+            PromoCreateCommand::class, PromoGenerateCommand::class, PromoStatsCommand::class, PromoDisableCommand::class]);
 
         if ($this->app->bound('router')) {
             $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
@@ -206,6 +255,31 @@ class aVoucherServiceProvider extends ServiceProvider
         if (self::scommerceSupported()) {
             GiftCardBridge::register($this->app);
         }
+
+        if (self::promoSupported()) {
+            PromoBridge::register($this->app);
+        }
+    }
+
+    /**
+     * Capability guard of the promo code bridge: PHP 8.4, the order model and sCommerce's order
+     * events (detected as sCommerce documents it, not by version). No payment class is needed.
+     */
+    public static function promoSupported(): bool
+    {
+        if (PHP_VERSION_ID < 80400) {
+            return false;
+        }
+
+        foreach (self::SCOMMERCE_PROMO_CLASSES as $class) {
+            if (!class_exists($class)) {
+                return false;
+            }
+        }
+
+        $shop = 'Seiger\sCommerce\sCommerce';
+
+        return defined($shop . '::INTEGRATION_EVENTS_VERSION') && method_exists($shop, 'supportsIntegration') && $shop::supportsIntegration('order-events');
     }
 
     /** Capability guard: sCommerce needs PHP 8.4. Without it no class of the bridge is loaded. */
@@ -235,6 +309,18 @@ class aVoucherServiceProvider extends ServiceProvider
                 // The page renders without the codes; the class name says what broke, no data does.
                 if ($app->bound(LoggerInterface::class)) {
                     $app->make(LoggerInterface::class)->warning('aVoucher: the codes snippet failed with ' . $e::class);
+                }
+
+                return '';
+            }
+        }, '');
+
+        evo()->addSnippet('aVoucherPromo', static function ($params = []) use ($app): string {
+            try {
+                return $app->make(PromoSnippet::class)(is_array($params) ? $params : []);
+            } catch (\Throwable $e) {
+                if ($app->bound(LoggerInterface::class)) {
+                    $app->make(LoggerInterface::class)->warning('aVoucher: the promo code snippet failed with ' . $e::class);
                 }
 
                 return '';

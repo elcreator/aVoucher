@@ -70,7 +70,7 @@ final class GiftCardController
     }
 
     /** The referring page of this site, else the site root: never an outside address. */
-    private static function back(Request $request): string
+    public static function back(Request $request): string
     {
         $referer = (string) $request->headers->get('referer', '');
         $host = parse_url($referer, PHP_URL_HOST);

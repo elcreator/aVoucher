@@ -25,5 +25,6 @@ echo json_encode([
     'declared' => array_values(array_filter(get_declared_classes(), static fn (string $class) => str_starts_with($class, 'Seiger\\')
         || str_starts_with($class, 'Elcreator\\aVoucher\\SCommerce\\'))),
     'supported' => aVoucherServiceProvider::scommerceSupported(),
+    'promo' => aVoucherServiceProvider::promoSupported(),
     'snippets' => array_keys(AvoucherTestCore::$snippets),
 ]);
