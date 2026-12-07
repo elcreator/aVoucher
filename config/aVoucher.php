@@ -1,0 +1,51 @@
+<?php
+
+/**
+ * aVoucher configuration, merged under `cms.settings.aVoucher`.
+ *
+ * Override any key from `core/custom/config/cms/settings/aVoucher.php`.
+ */
+return [
+    'enable' => (bool) env('AVOUCHER_ENABLE', true),
+
+    // Who issues the codes. A single shop today; kept per code so sellers of a future marketplace can issue their own.
+    'issuer' => (string) env('AVOUCHER_ISSUER', 'shop'),
+
+    // Optional 32 random bytes (base64 or 64 hex characters) keying the code lookup hashes and guest links.
+    // Empty: a key is generated once and stored encrypted with the aFina secret. Never change it once codes exist.
+    'key' => (string) env('AVOUCHER_KEY', ''),
+
+    'codes' => [
+        // Characters per code without separators (at least 12), shown in groups of `group`.
+        'length' => (int) env('AVOUCHER_CODE_LENGTH', 16),
+        'group' => 4,
+    ],
+
+    'gift_cards' => [
+        // SKUs (variant or product SKU) that sell a gift card, e.g. `GIFT-25,GIFT-50`. The unit price is the face value.
+        'skus' => array_values(array_filter(array_map('trim', explode(',', (string) env('AVOUCHER_GIFT_CARD_SKUS', ''))))),
+        // Issue only for lines that need no shipping (sCommerce Virtual or Service type).
+        'require_virtual' => true,
+        // Payment ledger kinds that issue cards. A deposit is not full payment, so it does not.
+        'issue_on' => ['final', 'manual'],
+        // Days a card stays valid after issue; 0 = no expiry. Check the minimum your jurisdiction requires.
+        'valid_days' => (int) env('AVOUCHER_GIFT_CARD_VALID_DAYS', 0),
+        // Upper bound of cards per order line, against a mistyped quantity.
+        'max_per_line' => 50,
+        // Checkout contact fields (sCommerce `user_info`) with the optional recipient of all cards of the order.
+        'recipient_fields' => [
+            'name' => 'gift_recipient_name',
+            'email' => 'gift_recipient_email',
+            'message' => 'gift_message',
+        ],
+    ],
+
+    'delivery' => [
+        // Email the codes as soon as they are issued.
+        'mail' => true,
+        // Days a guest link from the email stays valid.
+        'guest_link_days' => (int) env('AVOUCHER_GUEST_LINK_DAYS', 30),
+        // Order source of the storefront pages (thank-you page and account).
+        'order_source' => 'scommerce',
+    ],
+];
