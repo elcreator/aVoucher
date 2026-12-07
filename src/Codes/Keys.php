@@ -55,6 +55,18 @@ final class Keys
         return $this->derive('avoucher/recipient-index/v1');
     }
 
+    /** Keys the session and IP hashes of the brute-force limit. */
+    public function attempts(): string
+    {
+        return $this->derive('avoucher/attempts/v1');
+    }
+
+    /** Keys the hash that binds a hold to its checkout session. */
+    public function sessions(): string
+    {
+        return $this->derive('avoucher/checkout-session/v1');
+    }
+
     private function derive(string $purpose): string
     {
         return hash_hkdf('sha256', $this->master, 32, $purpose);

@@ -12,6 +12,7 @@ use Elcreator\aVoucher\Codes\Keys;
 use Elcreator\aVoucher\Codes\KeyStore;
 use Elcreator\aVoucher\Console\GiftCardsCommand;
 use Elcreator\aVoucher\Console\RecipientEraseCommand;
+use Elcreator\aVoucher\Console\ReleaseHoldsCommand;
 use Elcreator\aVoucher\Delivery\CardPresenter;
 use Elcreator\aVoucher\Delivery\EvoMailer;
 use Elcreator\aVoucher\Delivery\GiftCardMailer;
@@ -26,7 +27,16 @@ use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Orders\OrderSource;
 use Elcreator\aVoucher\Privacy\RecipientData;
 use Elcreator\aVoucher\Privacy\RecipientResolver;
+use Elcreator\aVoucher\Redemption\AttemptLimiter;
+use Elcreator\aVoucher\Redemption\CheckoutSession;
+use Elcreator\aVoucher\Redemption\GiftCardBalance;
+use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
+use Elcreator\aVoucher\Redemption\GiftCardRefunds;
+use Elcreator\aVoucher\Redemption\RedeemSettings;
+use Elcreator\aVoucher\SCommerce\GiftCardBridge;
 use Elcreator\aVoucher\Storefront\CodesSnippet;
+use Elcreator\aVoucher\Storefront\GiftCardController;
+use Elcreator\aVoucher\Storefront\GiftCardSnippet;
 use Elcreator\aVoucher\Storefront\GuestLinkController;
 use Elcreator\aVoucher\Storefront\Storefront;
 use EvolutionCMS\ServiceProvider;
@@ -35,14 +45,26 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
 use Psr\Log\LoggerInterface;
 
 /**
- * Gift cards (and later promo codes) on the aFina kernel. Depends on the kernel only: the shop
- * is reached through aFina's order provider bindings, never through sCommerce classes.
+ * Gift cards (and later promo codes) on the aFina kernel. Issuing reaches the shop only through
+ * aFina's order provider bindings; paying with a card at checkout is the sCommerce bridge, wired
+ * only behind the capability check.
  */
 class aVoucherServiceProvider extends ServiceProvider
 {
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.2.0';
+
+    /** Classes the gift card payment needs; the bridge is wired only when all exist (and PHP 8.4). */
+    public const SCOMMERCE_CLASSES = [
+        'Seiger\sCommerce\Models\sOrder',
+        'Seiger\sCommerce\Payment\BasePaymentMethod',
+        'Seiger\sCommerce\Payment\PaymentFlow',
+        'Seiger\sCommerce\Payment\LedgerEntry',
+        'Seiger\sCommerce\Interfaces\InstallmentPaymentMethodInterface',
+        // aFina's sCommerce payment bridge (K18): its ledger amount helpers.
+        'Elcreator\aFina\SCommerce\Payments\SCommerceLedger',
+    ];
 
     public function register(): void
     {
@@ -83,6 +105,45 @@ class aVoucherServiceProvider extends ServiceProvider
             $app->make(Journal::class),
             $app->make(GiftCardSettings::class),
             static fn (): array => ['name' => (string) evo()->getConfig('site_name', ''), 'url' => (string) evo()->getConfig('site_url', '')],
+        ));
+        $this->app->singleton(RedeemSettings::class, static fn ($app) => RedeemSettings::fromConfig((array) $app['config']->get('cms.settings.' . self::NAME, [])));
+        $this->app->singleton(AttemptLimiter::class, static fn ($app) => new AttemptLimiter(static fn () => $app->make(Keys::class), $app->make(RedeemSettings::class)));
+        $this->app->singleton(CheckoutSession::class, static fn ($app) => new CheckoutSession(
+            static fn (): string => session_status() === PHP_SESSION_ACTIVE ? (string) session_id() : '',
+            static function () use ($app): string {
+                try {
+                    // The request resolves trusted proxies the way the site configured them.
+                    return $app->bound('request') ? (string) $app->make('request')->ip() : (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+                } catch (\Throwable) {
+                    return (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+                }
+            },
+        ));
+        $this->app->singleton(GiftCardBalance::class);
+        $this->app->singleton(GiftCardRefunds::class);
+        $this->app->singleton(GiftCardRedeemer::class, static fn ($app) => new GiftCardRedeemer(
+            $app->make(CodeRepository::class),
+            $app->make(GiftCardBalance::class),
+            $app->make(AttemptLimiter::class),
+            $app->make(CheckoutSession::class),
+            $app->make(RedeemSettings::class),
+            static fn () => $app->make(Keys::class),
+        ));
+        $this->app->bind(GiftCardController::class, static fn ($app) => new GiftCardController(
+            $app->make(GiftCardRedeemer::class),
+            $app->bound(GiftCardRedeemer::CART_CURRENCY) ? $app->make(GiftCardRedeemer::CART_CURRENCY) : null,
+        ));
+        $this->app->bind(GiftCardSnippet::class, static fn ($app) => new GiftCardSnippet(
+            $app->make(GiftCardRedeemer::class),
+            $app->make(ViewFactory::class),
+            static fn (): string => (string) evo()->getConfig('site_url', '/'),
+            static function (): string {
+                try {
+                    return function_exists('csrf_token') ? (string) csrf_token() : '';
+                } catch (\Throwable) {
+                    return '';
+                }
+            },
         ));
         $this->app->singleton(Storefront::class);
         $this->app->singleton(ManagerActions::class, static fn ($app) => new ManagerActions(
@@ -134,13 +195,33 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadViewsFrom(dirname(__DIR__) . '/views', self::NAME);
-        $this->commands([GiftCardsCommand::class, RecipientEraseCommand::class]);
+        $this->commands([GiftCardsCommand::class, RecipientEraseCommand::class, ReleaseHoldsCommand::class]);
 
         if ($this->app->bound('router')) {
             $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
         }
 
         $this->registerSnippets();
+
+        if (self::scommerceSupported()) {
+            GiftCardBridge::register($this->app);
+        }
+    }
+
+    /** Capability guard: sCommerce needs PHP 8.4. Without it no class of the bridge is loaded. */
+    public static function scommerceSupported(): bool
+    {
+        if (PHP_VERSION_ID < 80400) {
+            return false;
+        }
+
+        foreach (self::SCOMMERCE_CLASSES as $class) {
+            if (!class_exists($class) && !interface_exists($class)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     protected function registerSnippets(): void
@@ -154,6 +235,18 @@ class aVoucherServiceProvider extends ServiceProvider
                 // The page renders without the codes; the class name says what broke, no data does.
                 if ($app->bound(LoggerInterface::class)) {
                     $app->make(LoggerInterface::class)->warning('aVoucher: the codes snippet failed with ' . $e::class);
+                }
+
+                return '';
+            }
+        }, '');
+
+        evo()->addSnippet('aVoucherGiftCard', static function ($params = []) use ($app): string {
+            try {
+                return $app->make(GiftCardSnippet::class)(is_array($params) ? $params : []);
+            } catch (\Throwable $e) {
+                if ($app->bound(LoggerInterface::class)) {
+                    $app->make(LoggerInterface::class)->warning('aVoucher: the gift card snippet failed with ' . $e::class);
                 }
 
                 return '';

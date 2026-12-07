@@ -9,11 +9,13 @@ The package handles two kinds of code on one shared code engine:
 
 The two never share a booking path.
 
-This release issues gift cards for paid orders and delivers them at once. Redeeming a card at checkout comes in a later
-release.
+This release issues gift cards for paid orders, delivers them at once, and lets customers pay with them at checkout.
 
-Requirements: PHP 8.3+, Evolution CMS 3.5.9+ and aFina. sCommerce 1.4.2+ is the shop (it needs PHP 8.4). aVoucher
-reaches the shop only through aFina's order provider and does not need aSync.
+Requirements: PHP 8.3+, Evolution CMS 3.5.9+ and aFina. sCommerce 1.4.2+ is the shop (it needs PHP 8.4). Issuing reaches
+the shop only through aFina's order provider. Paying with a card uses the sCommerce payments ledger (`PaymentFlow`) and
+is wired only when sCommerce and PHP 8.4 are present; without them the package loads and issues cards as before. The
+rest of an order that the cards do not cover is paid through aFina's sCommerce payment methods. aVoucher does not need
+aSync.
 
 ## Selling a gift card
 
@@ -151,16 +153,158 @@ name is stored.
 A test payment (aFina environment `test`) issues test cards. They are prefixed `TEST-`, flagged in the database, shown as
 test cards and never match a live lookup. Live and test cards of the same order are kept apart.
 
+## Paying with a gift card
+
+### Setting up
+
+1. Run the migrations (they add the hold, credit and attempt tables).
+2. Add the payment method to sCommerce, then name, order or switch it in the sCommerce manager:
+   ```
+   php artisan avoucher:giftcards:payment-method            add the "Gift card" method (repeating it changes nothing)
+   ```
+3. Put the code field in the cart or checkout template, uncached:
+   ```
+   [!aVoucherGiftCard!]
+   ```
+   In Blade: `{!! app(\Elcreator\aVoucher\Storefront\GiftCardSnippet::class)() !!}`. Override the markup in
+   `views/vendor/aVoucher/giftcard.blade.php`.
+4. Schedule `php artisan avoucher:giftcards:release-holds` (for example every 5 minutes) so abandoned checkouts free
+   their cards on time. Holds are also expired whenever a card is used.
+5. Optionally set `redeem.rest_url` (`AVOUCHER_REST_URL`), the page where the customer pays the rest. `{order}` is
+   replaced by the sCommerce order identifier.
+
+### How the code is entered
+
+The customer types the code into the aVoucher field. It posts to `POST /avoucher/giftcard` (remove a card with
+`POST /avoucher/giftcard/remove`, field `hold`). Both routes use the site's `web` middleware, like sCommerce's own routes,
+so send the CSRF token. Scripts get JSON with `Accept: application/json`; plain forms are redirected back with a message.
+A valid code **holds** the card's available balance for this session. The session keeps only the hold id, never the code.
+The customer then chooses **Gift card** as the payment method, and sCommerce calls the method when the order is placed.
+
+On an order's pay page, the method's `payButton()` renders a code field that posts to the sCommerce pay link
+(`sCommerce.payOrder`) with `giftcard_code`. That works the same way.
+
+The code is not a checkout field of sCommerce, for these reasons:
+
+- `setOrderData()` drops fields that no validation rule names.
+- A field under `payment.*` would be stored in `s_orders.payment_info` and in `$_SESSION['sCheckout']`, and logged as
+  `order_data` when an order fails, so the clear code would leak.
+- `sCommerce.BeforeOrderCreate` runs before the order has an id, and the order events are dispatched only after the
+  payment.
+
+The aVoucher field is the single place where a code is accepted, and the single brute-force gate.
+
+### What happens at checkout
+
+- **Full payment.** The cards cover the amount due, and the order is paid without a gateway.
+- **Partial payment.** The cards pay what they hold. The method returns `success` with
+  `payment_info.giftcard.outstanding`, plus `redirectTo` when `rest_url` is set. The customer pays the rest with another
+  method through its pay link or pay button, for example aFina's sCommerce methods. sCommerce asks that method only for
+  the unpaid rest. Show the pay buttons for orders with something outstanding on the thank-you page.
+- **Several cards.** Up to `redeem.max_cards` (3) cards can be combined. A card the order did not need is freed again.
+- **Payment schedules.** The method honours `payment_request` (it implements the installment marker), so it pays only the
+  installment that is due.
+
+The amount always comes from the server: `payment_request`, else the unpaid rest from the ledger. The method result,
+which sCommerce merges into `payment_info`, carries redemption ids, `****-WP4C` and amounts only.
+
+### The sCommerce ledger
+
+Every card payment is one row of the sCommerce payments ledger, written with `PaymentFlow::record()`:
+
+| Field | Value |
+|---|---|
+| `kind` | the kind of `payment_request` (`final` or `deposit`), else `final` |
+| `status` | `captured` (holds never reach the ledger) |
+| `provider` | `giftcard`, or `giftcard-test` for test orders |
+| `providerRef` | the redemption id (`avoucher_redemptions.uuid`) |
+| `metadata` | `environment`, `card` (`****-WP4C`), `issuer`, `source: avoucher` |
+
+A refund back onto a card is a `refund` / `refunded` row with providerRef the credit id (`avoucher_credits.uuid`) and
+`parentProviderRef` the redemption id.
+
+The card debit, the journal entry and the ledger row are written in one transaction. If the ledger refuses the row, the
+debit is rolled back and the hold stays, so a retry records the same reference.
+
+A hold is never written to the ledger as `pending` or `authorized`. sCommerce counts such rows as allocated money, so an
+abandoned checkout would block paying the order with another method. Holds live only in aVoucher's tables.
+
+### Balance, holds and races
+
+Amounts are minor units. A card row has `balance_minor` (money still owed to the customer) and `held_minor` (money held
+by checkouts in progress). Its available balance is the difference.
+
+- **Hold.** Entering a code holds the whole available balance, because the order total is not final until delivery is
+  added. The hold lasts `redeem.hold_minutes` (30). Removing the card releases it, and so does the release command or
+  the next use of the card once the hold has expired.
+- **Capture.** When the order is placed, the method debits the amount due (at most the held amount) and releases the
+  rest of the hold.
+- **Races.** Every change is an atomic conditional `UPDATE` whose affected-row count decides who won:
+  - a hold never exceeds `balance - held`;
+  - a debit never exceeds the balance;
+  - a hold leaves `held` exactly once (captured, released or expired).
+
+  Two parallel checkouts therefore cannot spend more than the balance, and a double submit pays once. Inside
+  transactions the card row is also locked (`SELECT … FOR UPDATE`).
+- **Card checks at capture.** A card voided or expired during checkout pays nothing, and its hold is released.
+
+`avoucher_journal` logs `reserved`, `released`, `expired`, `redeemed` and `credited` with ids and amounts.
+
+### Brute-force protection
+
+Failed code entries are counted per session (5 in 15 minutes) and per IP address (20 in 60 minutes); see
+`redeem.attempts`. Both are stored only as keyed hashes. The IP limit is the one that holds, because a guessing client
+can drop its session cookie. The client IP comes from the request, so configure trusted proxies on sites behind a proxy.
+
+An unknown, voided, expired or rate-limited code gets the same answer (HTTP 422, `GIFTCARD_INVALID`). The lookup runs in
+every case. A code is found by its HMAC, never compared in clear. A valid card answers with a different message only once
+the code is proven: another currency than the cart, no available balance, or too many cards.
+
+### Test and live
+
+A test card (`TEST-…`) pays only test orders, and a live card only live orders. The environment is the order's stored
+checkout context (`meta.integration`), checked when the card is captured. Entering a code alone is not enough, because
+the order's environment is fixed only when it is placed. A mismatch releases the hold and gets the `GIFTCARD_INVALID`
+answer.
+
 ## Refunds
 
-Voiding the unused cards of a refunded order needs a refund event from aFina Finance, which does not exist yet.
-`GiftCardVoids::voidUnused()` is the extension point for a future refund subscriber. It voids cards that are still
-unspent and keeps partly spent ones for the operator.
+Money paid by gift card goes back onto the card, never out as cash:
+
+- **Cancelled order.** When an sCommerce order is cancelled (`sCommerce.OrderCancelled`), every card payment of the
+  order is credited back, with a `refund` row in the ledger. Switch this off with `redeem.credit_on_cancel = false`. Only
+  the card part is credited; money paid by another method is refunded through that method.
+- **Extension point.** aFina Finance has no refund event yet. A future refund subscriber or a manager action calls
+  `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor)`, or
+  `Redemption\GiftCardRefunds::creditBack()` for one redemption. Both credit at most what was paid and are idempotent
+  by reference.
+- **Expired or voided card.** The card keeps its expiry and status. Extend or reissue the card by hand if the customer
+  should be able to spend the credit.
+
+Voiding the unused cards of a refunded order (the order that **sold** the cards) also waits for that refund event.
+`GiftCardVoids::voidUnused()` is its extension point. It voids cards that are still unspent and keeps partly spent ones
+for the operator.
 
 ## Accounting
 
 Selling a gift card creates a liability, not revenue; the revenue arises when the card is spent. Under EU VAT, a
 multi-purpose voucher is taxed at redemption, not at sale. The package does no tax calculation.
+
+Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibarr and is not built here:
+
+- **Sale of a card.** The order line is a customer advance, not revenue. Book it to a liability account ("gift cards
+  outstanding"), without output VAT for a multi-purpose voucher. A single-purpose voucher (place of supply and VAT rate
+  known at sale) is taxed at sale instead; the package does not tell the two apart.
+- **Payment by card.** The `giftcard` ledger row is a payment of the order, like a card or bank payment, but its
+  counter-account is the liability above, not a bank account. The order's revenue and VAT are booked as usual, at
+  redemption.
+- **Refund onto a card.** A `refund` row from `giftcard` moves the amount back to the liability.
+- **Unused balances.** Expired or never-spent balances stay a liability until the shop releases them under its local
+  rules.
+- **Test payments.** `giftcard-test` rows belong to test orders and are never exported.
+
+Gift card payments are written to the sCommerce ledger directly. They do not pass through aFina Finance, so they emit no
+aFina `PaymentCaptured` event; an export that reads aFina payments must read the sCommerce ledger for them.
 
 ## Tests
 

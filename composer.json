@@ -15,7 +15,7 @@
     "pestphp/pest": "^4.0"
   },
   "suggest": {
-    "seiger/scommerce": "^1.4.2: the shop whose paid orders issue gift cards (Virtual product type; needs PHP 8.4)"
+    "seiger/scommerce": "^1.4.2: the shop whose paid orders issue gift cards and which takes them as payment (needs PHP 8.4)"
   },
   "repositories": [
     {

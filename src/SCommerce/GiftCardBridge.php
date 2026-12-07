@@ -1,0 +1,67 @@
+<?php
+
+namespace Elcreator\aVoucher\SCommerce;
+
+use Elcreator\aVoucher\Redemption\GiftCardBalance;
+use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
+use Elcreator\aVoucher\Redemption\GiftCardRefunds;
+use Elcreator\aVoucher\Redemption\RedeemSettings;
+use Illuminate\Console\Application as Artisan;
+use Illuminate\Contracts\Container\Container;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+
+/**
+ * Wires gift card payments into sCommerce. Referenced only after the capability check in the
+ * service provider (PHP 8.4 and the sCommerce order, payment method and ledger classes), so a
+ * site without sCommerce never loads a class of this namespace.
+ */
+final class GiftCardBridge
+{
+    public const ORDER_MODEL = 'Seiger\sCommerce\Models\sOrder';
+    public const FACADE = 'Seiger\sCommerce\sCommerce';
+    public const CANCELLED = 'sCommerce.OrderCancelled';
+
+    /** Idempotent per container. */
+    public static function register(Container $app, string $orderModel = self::ORDER_MODEL): void
+    {
+        if ($app->bound(GiftCardCheckout::class)) {
+            return;
+        }
+
+        $app->singleton(GiftCardCheckout::class, static fn ($app) => new GiftCardCheckout(
+            $orderModel,
+            $app->make(GiftCardRedeemer::class),
+            $app->make(GiftCardBalance::class),
+            $app->make(RedeemSettings::class),
+            self::logger($app),
+        ));
+        $app->singleton(OrderRefunds::class, static fn ($app) => new OrderRefunds($orderModel, $app->make(GiftCardRefunds::class), $app->make(RedeemSettings::class), self::logger($app)));
+        $app->singleton(PaymentMethodInstaller::class);
+
+        // The code field refuses a card in another currency than the cart.
+        $facade = self::FACADE;
+        $app->instance(GiftCardRedeemer::CART_CURRENCY, static fn (): ?string => class_exists($facade) && method_exists($facade, 'currentCurrency') ? (string) $facade::currentCurrency() : null);
+
+        if ($app->bound('events')) {
+            $app->make('events')->listen(self::CANCELLED, static function (array $payload = []) use ($app): void {
+                $app->make(OrderRefunds::class)->onCancelled($payload);
+            });
+        }
+
+        if (class_exists(Artisan::class)) {
+            Artisan::starting(static fn (Artisan $artisan) => $artisan->resolveCommands([InstallPaymentMethodCommand::class]));
+        }
+    }
+
+    private static function logger(Container $app): LoggerInterface
+    {
+        try {
+            $logger = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null;
+        } catch (\Throwable) {
+            $logger = null;
+        }
+
+        return $logger instanceof LoggerInterface ? $logger : new NullLogger();
+    }
+}
