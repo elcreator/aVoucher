@@ -178,6 +178,84 @@ it('combines cards and frees a card the order did not need', function () {
         ->and($order->fresh()->payment_status)->toBe(3);
 });
 
+it('never overpays an order when two checkouts pay it with different cards from the same request', function () {
+    $a = avoucherCard(5000);
+    $b = avoucherCard(5000);
+    $order = avoucherScOrder(5000);
+    // Both tabs got the same request for 50.00 before either paid.
+    $request = PaymentSchedule::paymentRequest($order, PaymentSchedule::nextPayment($order, (new PaymentFlow())->summary($order)));
+
+    avoucherRedeemer()->apply($a['code']);
+    $first = avoucherMethod()->processPayment(['order' => $order->identifier, 'payment_request' => $request]);
+    AvoucherVisitor::as('sess-b');
+    avoucherRedeemer()->apply($b['code']);
+    $second = avoucherMethod()->processPayment(['order' => $order->identifier, 'payment_request' => $request]);
+
+    expect($first['giftcard']['paid'])->toBe('50.00')
+        ->and($second)->toMatchArray(['success' => false, 'error_code' => GiftCardCheckout::NOTHING_DUE])
+        ->and(array_map(fn ($row) => $row->amount, avoucherLedger($order)))->toEqual(['50.00'])
+        ->and(DB::table('afina_payments')->count())->toBe(1)
+        ->and((new PaymentFlow())->summary($order->fresh())->netMinor())->toBe(5000)
+        ->and(avoucherCardRow($a['id'])->balance_minor)->toBe(0)
+        // Card B was not needed: untouched and free again, and the session forgets it.
+        ->and(avoucherCardRow($b['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherCardRow($b['id'])->held_minor)->toBe(0)
+        ->and(DB::table('avoucher_redemptions')->where('code_id', $b['id'])->value('status'))->toBe('released')
+        ->and($_SESSION['aVoucher']['giftcards'])->toBe([]);
+});
+
+it('debits only what the order still owes when another method paid after the request was made', function () {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(5000);
+    $request = PaymentSchedule::paymentRequest($order, PaymentSchedule::nextPayment($order, (new PaymentFlow())->summary($order)));
+    (new PaymentFlow())->record($order, new Seiger\sCommerce\Payment\LedgerEntry('final', 'captured', 30.0, 'EUR', 'mock-live', 'pi_late'));
+
+    $result = avoucherMethod()->processPayment(['order' => $order->identifier, 'payment_request' => $request]);
+
+    expect($result['giftcard']['paid'])->toBe('20.00')
+        ->and($result['giftcard']['outstanding'])->toBe('0.00')
+        ->and(array_map(fn ($row) => $row->amount, avoucherLedger($order)))->toEqual(['30.00', '20.00'])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(3000)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($order->fresh()->payment_status)->toBe(3);
+});
+
+it('locks the order row before the card row in the debit transaction', function () {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+    $queries = [];
+    // SQLite drops FOR UPDATE, so the order of the statements and their transaction level is what is checked.
+    DB::listen(function ($query) use (&$queries) {
+        $queries[] = [$query->sql, DB::transactionLevel()];
+    });
+
+    $result = avoucherMethod()->processPayment(['order' => $order->identifier]);
+
+    $find = static function (string $needle, int $from = 0, int $to = PHP_INT_MAX) use ($queries): ?int {
+        foreach ($queries as $i => [$sql]) {
+            if ($i >= $from && $i < $to && str_contains($sql, $needle)) {
+                return $i;
+            }
+        }
+
+        return null;
+    };
+    $flip = $find('update "avoucher_redemptions" set "status"');
+    $orderLock = $find('from "s_orders" where "s_orders"."id" = ?', 0, (int) $flip);
+    $cardLock = $find('select * from "avoucher_gift_cards"', (int) $flip);
+
+    expect($result['success'])->toBeTrue()
+        ->and($flip)->not->toBeNull()
+        ->and($orderLock)->not->toBeNull()
+        ->and($cardLock)->toBeGreaterThan($flip)
+        // One outer transaction holds the order lock; the card debit runs nested in it.
+        ->and($queries[$orderLock][1])->toBe(1)
+        ->and($queries[$flip][1])->toBe(2)
+        ->and($queries[$cardLock][1])->toBe(2);
+});
+
 it('never pays a live order with a test card, nor a test order with a live card', function () {
     $test = avoucherCard(5000, 'test');
     avoucherRedeemer()->apply($test['code']);

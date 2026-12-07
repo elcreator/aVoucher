@@ -15,6 +15,7 @@ use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\Hold;
 use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Psr\Log\LoggerInterface;
 use Seiger\sCommerce\Payment\LedgerEntry;
 use Seiger\sCommerce\Payment\PaymentFlow;
@@ -177,9 +178,17 @@ final class GiftCardCheckout
                 continue;
             }
 
+            $due = null;
+
             try {
-                $capture = $this->balance->capture($hold->uuid, $left, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],
-                    fn (Capture $capture) => $this->record($order, $capture, $environment));
+                $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due): ?Capture {
+                    // The order row first, then the card's: concurrent payments of one order queue
+                    // here and each debits at most what the order still owes after the others.
+                    $due = min($left, $this->owed($order));
+
+                    return $due <= 0 ? null : $this->balance->capture($hold->uuid, $due, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],
+                        fn (Capture $capture) => $this->record($order, $capture, $environment));
+                });
             } catch (\Throwable $e) {
                 // This card's debit was rolled back and its hold stays for a retry; cards captured before stand.
                 $this->logger->warning('aVoucher could not record a gift card payment of a sCommerce order.', ['order' => $orderId, 'exception' => $e::class]);
@@ -187,9 +196,17 @@ final class GiftCardCheckout
                 break;
             }
 
+            if ($due <= 0) {
+                // Paid meanwhile (another card, method or tab): nothing more is taken.
+                $this->balance->release($hold->uuid);
+                $left = 0;
+                $refusal ??= self::NOTHING_DUE;
+                continue;
+            }
+
             if ($capture !== null) {
                 $captures[] = $capture;
-                $left -= $capture->amountMinor;
+                $left = $due - $capture->amountMinor;
             }
         }
 
@@ -255,6 +272,14 @@ final class GiftCardCheckout
             ['environment' => $environment, 'card' => CodeVault::mask($capture->last4), 'issuer' => $capture->issuer, 'source' => 'avoucher',
                 'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME],
         ));
+    }
+
+    /** Locks the order row and returns what it still owes by the ledger; 0 when it is gone or deleted. */
+    private function owed(Model $order): int
+    {
+        $locked = $this->open($this->orders()->whereKey($order->getKey())->lockForUpdate()->first());
+
+        return $locked === null ? 0 : (new PaymentFlow())->summary($locked)->outstandingMinor();
     }
 
     /**

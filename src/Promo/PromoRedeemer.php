@@ -62,24 +62,32 @@ final class PromoRedeemer
             $promoCode = $this->promos->code((int) $promoCode->code_id);
         }
 
+        $refused = !$allowed || $promotion === null || !PromoRepository::running($promotion) || $sessionId === '';
+        $active = $refused ? [] : $this->active();
+        $own = null;
+
+        foreach ($active as $held) {
+            if ((int) $held->use->code_id === (int) $row->id) {
+                $own = $held;
+                break;
+            }
+        }
+
         // A used-up single-use code answers like an unknown one, before any more precise answer.
         $usedUp = $promoCode !== null && $promoCode->max_uses !== null && (int) $promoCode->used_count + (int) $promoCode->reserved_count >= (int) $promoCode->max_uses;
 
-        if (!$allowed || $promotion === null || $usedUp || !PromoRepository::running($promotion) || $sessionId === '') {
+        // Applying the same code again changes nothing, so the discount never doubles. The session's
+        // own reservation may be what uses the code up; an expired one counts only while a slot is free.
+        if ($own !== null && ($own->use->status === PromoUsage::RESERVED || !$usedUp)) {
+            return PromoApplyResult::applied($own, $cart === null ? null : $this->preview($cart, $active, $own));
+        }
+
+        if ($refused || $usedUp) {
             if ($allowed && $row === null) {
                 $this->limiter->fail($sessionId, $ip);
             }
 
             return PromoApplyResult::refused(self::INVALID);
-        }
-
-        $active = $this->active();
-
-        foreach ($active as $held) {
-            // Applying the same code again changes nothing, so the discount never doubles.
-            if ((int) $held->use->code_id === (int) $row->id) {
-                return PromoApplyResult::applied($held, $cart === null ? null : $this->preview($cart, $active, $held));
-            }
         }
 
         foreach ($active as $held) {
