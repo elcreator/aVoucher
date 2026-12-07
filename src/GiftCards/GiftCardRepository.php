@@ -1,0 +1,67 @@
+<?php
+
+namespace Elcreator\aVoucher\GiftCards;
+
+use Carbon\Carbon;
+use Elcreator\aVoucher\Codes\CodeType;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+/** Reads of gift cards joined with their code rows; never decrypts. */
+final class GiftCardRepository
+{
+    private const COLUMNS = [
+        'c.id', 'c.uuid', 'c.issuer', 'c.environment', 'c.status', 'c.code_cipher', 'c.code_last4', 'c.expires_at', 'c.created_at',
+        'g.amount_minor', 'g.currency', 'g.balance_minor', 'g.order_source', 'g.order_local_id', 'g.line_key', 'g.unit_index',
+        'g.customer_id', 'g.mailed_at',
+    ];
+
+    /** @return list<object> */
+    public function forOrder(string $source, string $localId, ?string $environment = null): array
+    {
+        return $this->query()
+            ->where('g.order_source', $source)->where('g.order_local_id', $localId)
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
+            ->get()->all();
+    }
+
+    /** @return list<object> */
+    public function forCustomer(string $customerId): array
+    {
+        return $customerId === '' ? [] : $this->query()->where('g.customer_id', $customerId)->get()->all();
+    }
+
+    /** @return list<object> cards of the order not emailed yet */
+    public function unmailed(string $source, string $localId, string $environment): array
+    {
+        return $this->query()
+            ->where('g.order_source', $source)->where('g.order_local_id', $localId)->where('g.environment', $environment)
+            ->whereNull('g.mailed_at')
+            ->get()->all();
+    }
+
+    public function exists(string $environment, string $source, string $localId, string $lineKey, int $unit): bool
+    {
+        return DB::table('avoucher_gift_cards')->where([
+            'environment' => $environment, 'order_source' => $source, 'order_local_id' => $localId, 'line_key' => $lineKey, 'unit_index' => $unit,
+        ])->exists();
+    }
+
+    /** @param list<int> $codeIds */
+    public function markMailed(array $codeIds): void
+    {
+        if ($codeIds !== []) {
+            $now = Carbon::now();
+            DB::table('avoucher_gift_cards')->whereIn('code_id', $codeIds)->update(['mailed_at' => $now, 'updated_at' => $now]);
+        }
+    }
+
+    private function query(): Builder
+    {
+        return DB::table('avoucher_gift_cards as g')
+            ->join('avoucher_codes as c', 'c.id', '=', 'g.code_id')
+            ->where('c.type', CodeType::GIFT_CARD)
+            ->orderBy('c.id')
+            ->select(self::COLUMNS);
+    }
+}

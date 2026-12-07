@@ -1,0 +1,289 @@
+<?php
+
+use Elcreator\aFina\Commerce\NotFoundException;
+use Elcreator\aFina\Commerce\OrderLine;
+use Elcreator\aFina\Commerce\OrderProviderInterface;
+use Elcreator\aFina\Commerce\OrderSnapshot;
+use Elcreator\aFina\Events\EventRecord;
+use Elcreator\aFina\Events\IntegrationEvent;
+use Elcreator\aFina\Events\Money;
+use Elcreator\aFina\Events\SubscriptionRegistry;
+use Elcreator\aFina\Finance\Data\ExecutionContext;
+use Elcreator\aFina\Finance\Events\PaymentCaptured;
+use Elcreator\aFina\Minimisation\Minimiser;
+use Elcreator\aFina\Security\Crypt;
+use Elcreator\aVoucher\aVoucherServiceProvider;
+use Elcreator\aVoucher\Delivery\MailerInterface;
+use Elcreator\aVoucher\GiftCards\GiftCardSubscriber;
+use Illuminate\Config\Repository;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\View\Factory as ViewFactoryContract;
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Events\Dispatcher;
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Translation\FileLoader;
+use Illuminate\Translation\Translator;
+use Illuminate\View\Compilers\BladeCompiler;
+use Illuminate\View\Engines\CompilerEngine;
+use Illuminate\View\Engines\EngineResolver;
+use Illuminate\View\Engines\PhpEngine;
+use Illuminate\View\Factory;
+use Illuminate\View\FileViewFinder;
+
+/** Shared setup for the suite. Helpers are prefixed `avoucher`. */
+
+const AVOUCHER_LIVE = 'avoucher/live/giftcards.v1';
+const AVOUCHER_TEST = 'avoucher/test/giftcards.v1';
+const AVOUCHER_RECIPIENTS = 'cms.settings.aFina.minimisation.recipients';
+
+function avoucherPath(string $relative = ''): string
+{
+    return dirname(__DIR__) . ($relative === '' ? '' : '/' . ltrim($relative, '/'));
+}
+
+/**
+ * A fresh container with in-memory SQLite built by the real migrations, Blade and the English
+ * messages, and the aVoucher provider registered (not booted) on top.
+ *
+ * @param array<string, mixed> $config overrides of `cms.settings.aVoucher`
+ */
+function avoucherBoot(array $config = [], bool $register = true): Container
+{
+    $container = new AvoucherTestContainer();
+    Container::setInstance($container);
+    Facade::clearResolvedInstances();
+    Facade::setFacadeApplication($container);
+
+    $capsule = new Capsule();
+    $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+    $capsule->setEventDispatcher(new Dispatcher(new Container()));
+    $capsule->setAsGlobal();
+    $capsule->bootEloquent();
+    Model::setConnectionResolver($capsule->getDatabaseManager());
+
+    $container->instance('db', $capsule->getDatabaseManager());
+    $container->instance('db.schema', $capsule->schema());
+    $container->instance('config', new Repository(['app' => ['fallback_locale' => 'en']]));
+
+    AvoucherTestCore::$config = ['site_name' => 'Demo Shop', 'site_url' => 'https://shop.example.test/'];
+    AvoucherTestCore::$snippets = [];
+    AvoucherTestCore::$mails = [];
+    AvoucherTestCore::$mailResult = true;
+    AvoucherTestCore::$webUser = 0;
+    $_SESSION = [];
+
+    $files = glob(AVOUCHER_AFINA_PATH . '/database/migrations/*.php') ?: [];
+    sort($files);
+
+    foreach ($files as $file) {
+        (require $file)->up();
+    }
+
+    (require avoucherPath('database/migrations/2026_12_07_000001_create_avoucher_tables.php'))->up();
+
+    $fs = new Filesystem();
+    $loader = new FileLoader($fs, avoucherPath('lang'));
+    $loader->addNamespace('aVoucher', avoucherPath('lang'));
+    $container->instance('translator', new Translator($loader, 'en'));
+
+    $resolver = new EngineResolver();
+    $blade = new BladeCompiler($fs, AVOUCHER_TEST_ROOT . '/storage/blade');
+    $resolver->register('blade', static fn () => new CompilerEngine($blade, $fs));
+    $resolver->register('php', static fn () => new PhpEngine($fs));
+    $views = new Factory($resolver, new FileViewFinder($fs, [AVOUCHER_TEST_ROOT . '/views']), new Dispatcher($container));
+    $views->setContainer($container);
+    $views->addNamespace('aVoucher', avoucherPath('views'));
+    $container->instance(ViewFactoryContract::class, $views);
+    $container->instance('view', $views);
+
+    $container->singleton(Crypt::class, static fn () => new Crypt(Crypt::generateKey()));
+    $container->singleton(SubscriptionRegistry::class);
+    $container->instance(MailerInterface::class, new AvoucherFakeMailer());
+
+    if ($register) {
+        (new aVoucherServiceProvider($container))->register();
+
+        foreach (['gift_cards.skus' => ['GIFT-25', 'GIFT-50'], ...$config] as $key => $value) {
+            $container['config']->set('cms.settings.aVoucher.' . $key, $value);
+        }
+    }
+
+    return $container;
+}
+
+/** The container plus what console commands ask of the application. */
+final class AvoucherTestContainer extends Container
+{
+    public function runningUnitTests(): bool
+    {
+        return true;
+    }
+}
+
+final class AvoucherFakeMailer implements MailerInterface
+{
+    /** @var list<array{to: string, subject: string, html: string}> */
+    public array $sent = [];
+
+    public int $failures = 0;
+
+    public function send(string $to, string $subject, string $html): void
+    {
+        if ($this->failures > 0) {
+            $this->failures--;
+
+            throw new RuntimeException('SMTP is down.');
+        }
+
+        $this->sent[] = ['to' => $to, 'subject' => $subject, 'html' => $html];
+    }
+}
+
+final class AvoucherFakeShop implements OrderProviderInterface
+{
+    /** @var array<string, OrderSnapshot> */
+    public array $orders = [];
+
+    public int $loads = 0;
+
+    public function get(string $localId): OrderSnapshot
+    {
+        $this->loads++;
+
+        return $this->orders[$localId] ?? throw new NotFoundException("No order {$localId}.");
+    }
+}
+
+/** Binds a fake shop as the order provider and returns it. */
+function avoucherShop(Container $app, OrderSnapshot ...$orders): AvoucherFakeShop
+{
+    $shop = new AvoucherFakeShop();
+
+    foreach ($orders as $order) {
+        $shop->orders[$order->localId] = $order;
+    }
+
+    $app->instance(OrderProviderInterface::class, $shop);
+
+    return $shop;
+}
+
+function avoucherLine(string $sku, string $quantity = '1', int $unitMinor = 2500, string $currency = 'EUR', bool $requiresShipping = false, int $productId = 10, ?string $key = null): OrderLine
+{
+    $unit = new Money($unitMinor, $currency);
+
+    return new OrderLine($key ?? $productId . ':0:' . $sku, $productId, 0, $sku, $sku, 'Product ' . $sku, $quantity, $unit,
+        $unit->multiply(max(1, (int) $quantity)), $requiresShipping, !$requiresShipping);
+}
+
+/** @param list<OrderLine> $lines */
+function avoucherOrder(array $lines, string $id = '1001', string $environment = 'live', array $contact = ['email' => 'buyer@example.test'], ?string $customerId = null, string $currency = 'EUR'): OrderSnapshot
+{
+    $total = array_reduce($lines, static fn (int $sum, OrderLine $l) => $sum + ($l->unitPrice->currency === $currency ? $l->lineTotal->amount_minor : 0), 0);
+
+    return new OrderSnapshot('scommerce', $id, null, 1, $environment, $customerId, $customerId === null ? 'guest_demo' : null, $contact, [],
+        1, 1, '2026-12-07T10:00:00.000Z', '2026-12-07T10:00:00.000Z', $currency, new Money($total, $currency), $lines, false);
+}
+
+function avoucherCapture(string $orderId = '1001', string $environment = 'live', string $kind = 'final'): IntegrationEvent
+{
+    $payment = (object) [
+        'uuid' => '0192a4f0-7c1e-7d3a-9b1e-' . substr(hash('sha256', $kind . $orderId . $environment), 0, 12),
+        'order_local_id' => $orderId,
+        'commerce_source' => 'scommerce',
+        'connection_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e99',
+        'provider' => 'mock',
+        'account_key' => 'acct_demo',
+        'ledger_kind' => $kind,
+    ];
+    $transaction = (object) [
+        'fact_id' => '0192a4f0-7c1e-7d3a-9b1e-' . substr(hash('sha256', 'fact' . $kind . $orderId . $environment), 0, 12),
+        'uuid' => '0192a4f0-7c1e-7d3a-9b1e-' . substr(hash('sha256', 'tx' . $kind . $orderId . $environment), 0, 12),
+        'provider_fact_id' => 'pi_demo_' . $kind,
+        'amount_minor' => 5000,
+        'currency' => 'EUR',
+        'method_code' => 'card',
+    ];
+    $context = new ExecutionContext($environment, $payment->connection_id, 'acct_demo', '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e02', 'user-7');
+
+    return PaymentCaptured::event($payment, $transaction, $context, IntegrationEvent::newId(), '2026-12-07T10:05:00.000Z', '2026-12-07T10:05:00.100Z');
+}
+
+/** The view a consumer gets in production: the event through its minimisation policy as installed in config. */
+function avoucherView(Container $app, IntegrationEvent $event, string $consumerId = AVOUCHER_LIVE): IntegrationEvent
+{
+    $minimiser = Minimiser::fromConfig((array) $app['config']->get('cms.settings.aFina.minimisation', []));
+
+    return $minimiser->project(EventRecord::forEvent($event, 1, 'eu', 1), $consumerId)->event;
+}
+
+/** The registered consumer of the environment. */
+function avoucherSubscriber(Container $app, string $consumerId = AVOUCHER_LIVE): GiftCardSubscriber
+{
+    $subscriber = $app->make(SubscriptionRegistry::class)->subscriber($consumerId);
+
+    if (!$subscriber instanceof GiftCardSubscriber) {
+        throw new RuntimeException("No consumer {$consumerId}.");
+    }
+
+    return $subscriber;
+}
+
+/** Delivers a capture to the consumer the way `afina:deliver` would. */
+function avoucherDeliver(Container $app, IntegrationEvent $event, string $consumerId = AVOUCHER_LIVE): Elcreator\aFina\Delivery\DeliveryOutcome
+{
+    $subscriber = avoucherSubscriber($app, $consumerId);
+
+    return $subscriber->handle(avoucherView($app, $event, $consumerId));
+}
+
+function avoucherMailer(Container $app): AvoucherFakeMailer
+{
+    return $app->make(MailerInterface::class);
+}
+
+function avoucherCaught(callable $call): Throwable
+{
+    try {
+        $call();
+    } catch (Throwable $e) {
+        return $e;
+    }
+
+    throw new RuntimeException('Expected an exception.');
+}
+
+/** Every value of every row of the aVoucher and kernel tables, as one string. */
+function avoucherDatabaseDump(): string
+{
+    $db = Illuminate\Support\Facades\DB::connection();
+    $out = '';
+
+    foreach ($db->select("SELECT name FROM sqlite_master WHERE type = 'table'") as $table) {
+        foreach ($db->table($table->name)->get() as $row) {
+            $out .= json_encode($row, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
+        }
+    }
+
+    return $out;
+}
+
+function avoucherRemoveTree(string $path): void
+{
+    if (!is_dir($path)) {
+        return;
+    }
+
+    $items = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+
+    foreach ($items as $item) {
+        $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    }
+
+    @rmdir($path);
+}

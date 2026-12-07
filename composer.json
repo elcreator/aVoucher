@@ -1,0 +1,46 @@
+{
+  "name": "elcreator/avoucher",
+  "description": "aVoucher — gift cards and promo codes for Evolution CMS shops, built on the aFina integration kernel.",
+  "type": "evolutioncms-plugin",
+  "keywords": ["evo", "evocms", "evolution-cms", "gift-card", "voucher", "promo-code", "scommerce"],
+  "license": "GPL-3.0-or-later",
+  "require": {
+    "php": "^8.3",
+    "ext-json": "*",
+    "ext-openssl": "*",
+    "evolution-cms/evolution": "^3.5.9",
+    "elcreator/afina": "@dev"
+  },
+  "require-dev": {
+    "pestphp/pest": "^4.0"
+  },
+  "suggest": {
+    "seiger/scommerce": "^1.4.2: the shop whose paid orders issue gift cards (Virtual product type; needs PHP 8.4)"
+  },
+  "repositories": [
+    {
+      "type": "path",
+      "url": "../aFina"
+    }
+  ],
+  "autoload": {
+    "psr-4": {
+      "Elcreator\\aVoucher\\": "src/"
+    }
+  },
+  "scripts": {
+    "test": "pest --no-coverage"
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "Elcreator\\aVoucher\\aVoucherServiceProvider"
+      ]
+    }
+  },
+  "config": {
+    "allow-plugins": {
+      "pestphp/pest-plugin": true
+    }
+  }
+}
