@@ -500,10 +500,58 @@ it('locks the order row before the redemption and the card when crediting back, 
         expect($redemptionLocks[$i])->toBeGreaterThan($orderLock)
             ->and($cardWrites[$i])->toBeGreaterThan($redemptionLocks[$i])
             ->and($ledgerWrites[$i])->toBeGreaterThan($cardWrites[$i])
-            ->and($queries[$redemptionLocks[$i]][1])->toBe(2)
-            ->and($queries[$cardWrites[$i]][1])->toBe(2);
+            ->and($queries[$redemptionLocks[$i]][1])->toBeGreaterThan(1)
+            ->and($queries[$cardWrites[$i]][1])->toBeGreaterThan(1);
     }
 });
+
+it('locks the cards of an order in ascending id before any redemption when crediting back, whatever the payment sequence', function (bool $newestFirst) {
+    $first = avoucherCard(2000);
+    $second = avoucherCard(5000);
+    $sequence = $newestFirst ? [$second, $first] : [$first, $second];
+    $order = avoucherScOrder($newestFirst ? 5500 : 4000);
+
+    foreach ($sequence as $card) {
+        avoucherRedeemer()->apply($card['code']);
+    }
+
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    expect(DB::table('avoucher_redemptions')->where('status', 'captured')->orderBy('id')->pluck('code_id')->all())
+        ->toBe(array_map(static fn (array $card) => $card['id'], $sequence));
+    $queries = [];
+    // SQLite drops FOR UPDATE, so the order of the statements is what is checked.
+    DB::listen(function ($query) use (&$queries) {
+        $queries[] = [$query->sql, $query->bindings, DB::transactionLevel()];
+    });
+
+    app(OrderRefunds::class)->refund($order->fresh(), null, 'rma-79', 'manager:3');
+
+    $orderLock = null;
+    $firstRedemptionLock = null;
+    $cardsTouched = [];
+
+    foreach ($queries as $i => [$sql, $bindings, $level]) {
+        if ($orderLock === null && str_contains($sql, 'from "s_orders" where "s_orders"."id" = ?')) {
+            $orderLock = $i;
+        } elseif ($firstRedemptionLock === null && str_contains($sql, 'from "avoucher_redemptions" where "uuid" = ?')) {
+            $firstRedemptionLock = $i;
+        } elseif (str_contains($sql, '"avoucher_gift_cards"') && str_contains($sql, '"code_id" = ?')) {
+            $cardsTouched[] = [$i, (int) end($bindings), $level];
+        }
+    }
+
+    $ids = array_values(array_unique(array_column($cardsTouched, 1)));
+
+    expect($orderLock)->not->toBeNull()
+        ->and($firstRedemptionLock)->not->toBeNull()
+        ->and($ids)->toBe([$first['id'], $second['id']])
+        // Both cards are taken after the order and before the first redemption, inside the refund transaction.
+        ->and($cardsTouched[0][0])->toBeGreaterThan($orderLock)
+        ->and($cardsTouched[1][0])->toBeLessThan($firstRedemptionLock)
+        ->and($cardsTouched[0][2])->toBeGreaterThan(1)
+        ->and(avoucherCardRow($first['id'])->balance_minor)->toBe(2000)
+        ->and(avoucherCardRow($second['id'])->balance_minor)->toBe(5000);
+})->with(['paid oldest card first' => false, 'paid newest card first' => true]);
 
 it('does not credit back on cancel when switched off', function () {
     $this->app['config']->set('cms.settings.aVoucher.redeem.credit_on_cancel', false);

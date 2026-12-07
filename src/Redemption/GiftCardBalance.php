@@ -320,6 +320,22 @@ final class GiftCardBalance
         }
     }
 
+    /**
+     * Locks the cards one by one in ascending id, so callers that need several cards in one
+     * transaction take them in the same order and never wait on each other in a cycle.
+     *
+     * @param list<int> $codeIds
+     */
+    public function lockCards(array $codeIds): void
+    {
+        $codeIds = array_values(array_unique(array_map('intval', $codeIds)));
+        sort($codeIds);
+
+        foreach ($codeIds as $codeId) {
+            DB::table('avoucher_gift_cards')->where('code_id', $codeId)->lockForUpdate()->first();
+        }
+    }
+
     /** @return list<object> captured redemptions of an order, oldest first */
     public function capturedForOrder(string $orderSource, string $orderLocalId): array
     {

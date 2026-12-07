@@ -2,6 +2,8 @@
 
 namespace Elcreator\aVoucher\Redemption;
 
+use Illuminate\Support\Facades\DB;
+
 /**
  * Extension point for refunds of orders paid by gift card: the money goes back onto the card,
  * never out as cash. aFina Finance has no refund event yet; a refund subscriber, the sCommerce
@@ -10,6 +12,8 @@ namespace Elcreator\aVoucher\Redemption;
  * A credit locks the redemption, then the card. A caller whose `$ledger` writes to the order
  * locks the order row first, in a transaction around the call (as `SCommerce\OrderRefunds`
  * does), so it takes the rows in the order a payment does and the two never deadlock.
+ * An order credit first locks all the order's cards in ascending id: two orders paid with the
+ * same cards in a different sequence would otherwise lock them in opposite order.
  */
 final class GiftCardRefunds
 {
@@ -36,22 +40,26 @@ final class GiftCardRefunds
      */
     public function creditOrder(string $orderSource, string $orderLocalId, ?int $amountMinor, string $reference, string $actor, string $reason = '', ?\Closure $ledger = null): array
     {
-        $credits = [];
-        $left = $amountMinor;
+        return DB::transaction(function () use ($orderSource, $orderLocalId, $amountMinor, $reference, $actor, $reason, $ledger): array {
+            $rows = $this->balance->capturedForOrder($orderSource, $orderLocalId);
+            $this->balance->lockCards(array_map(static fn (object $row) => (int) $row->code_id, $rows));
+            $credits = [];
+            $left = $amountMinor;
 
-        foreach (array_reverse($this->balance->capturedForOrder($orderSource, $orderLocalId)) as $row) {
-            if ($left !== null && $left <= 0) {
-                break;
+            foreach (array_reverse($rows) as $row) {
+                if ($left !== null && $left <= 0) {
+                    break;
+                }
+
+                $credit = $this->balance->credit((string) $row->uuid, $left, $reference . '#' . $row->uuid, $actor, $reason, $ledger);
+
+                if ($credit !== null) {
+                    $credits[] = $credit;
+                    $left = $left === null ? null : $left - $credit->amountMinor;
+                }
             }
 
-            $credit = $this->balance->credit((string) $row->uuid, $left, $reference . '#' . $row->uuid, $actor, $reason, $ledger);
-
-            if ($credit !== null) {
-                $credits[] = $credit;
-                $left = $left === null ? null : $left - $credit->amountMinor;
-            }
-        }
-
-        return $credits;
+            return $credits;
+        });
     }
 }

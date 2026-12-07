@@ -38,9 +38,9 @@ final class OrderRefunds
     public function refund(Model $order, ?int $amountMinor, string $reference, string $actor, string $reason = ''): array
     {
         return DB::transaction(function () use ($order, $amountMinor, $reference, $actor, $reason): array {
-            // The order row first, then each redemption and its card, as the debit takes them
-            // (GiftCardCheckout): a refund and a payment of one order queue instead of deadlocking.
-            // A soft-deleted order is locked and credited too.
+            // The order row first, as the debit takes it (GiftCardCheckout): a refund and a payment of
+            // one order queue instead of deadlocking. Then the order's cards in ascending id, then each
+            // redemption. A soft-deleted order is locked and credited too.
             (new $this->orderModel())->newQuery()->withoutGlobalScopes()->whereKey($order->getKey())->lockForUpdate()->first();
 
             return $this->credit($order, $amountMinor, $reference, $actor, $reason);
