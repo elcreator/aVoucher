@@ -13,6 +13,10 @@ use Elcreator\aVoucher\Promo\PromoRepository;
 use Elcreator\aVoucher\Storefront\GuestLinkController;
 use Elcreator\aVoucher\Storefront\Storefront;
 use Illuminate\Events\Dispatcher;
+use Illuminate\Http\Request;
+use Illuminate\Routing\CallableDispatcher;
+use Illuminate\Routing\Contracts\CallableDispatcher as CallableDispatcherContract;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Psr\Log\AbstractLogger;
@@ -284,4 +288,50 @@ it('keeps the guest link token out of logs and exception traces', function () {
     }
 
     expect(file_get_contents(avoucherPath('routes/web.php')))->toContain('static fn (#[\SensitiveParameter] string $token)');
+});
+
+it('keeps the guest link token out of every frame argument when the router dispatches the link', function () {
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+    $router = new Router($this->app->make('events'), $this->app);
+    $this->app->instance('router', $router);
+    $this->app->singleton(CallableDispatcherContract::class, static fn ($app) => new CallableDispatcher($app));
+    (new aVoucherServiceProvider($this->app))->boot();
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')]));
+    avoucherDeliver($this->app, avoucherCapture('1001'));
+    preg_match('~/avoucher/codes/([A-Za-z0-9_.-]+)"~', end(avoucherMailer($this->app)->sent)['html'], $m);
+    $token = $m[1];
+
+    try {
+        $ok = $router->dispatch(Request::create('/avoucher/codes/' . $token));
+        Schema::drop('avoucher_gift_cards');
+        $failure = avoucherCaught(fn () => $router->dispatch(Request::create('/avoucher/codes/' . $token)));
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $ignoreArgs);
+    }
+
+    // Strings and arrays at any depth; the Route and Request objects hold the URL by nature.
+    $scalars = [];
+    $collect = static function (mixed $value) use (&$collect, &$scalars): void {
+        if (is_array($value)) {
+            foreach ($value as $k => $v) {
+                $collect($k);
+                $collect($v);
+            }
+        } elseif (is_string($value)) {
+            $scalars[] = $value;
+        }
+    };
+    $frames = [];
+
+    foreach ($failure->getTrace() as $frame) {
+        $collect($frame['args'] ?? []);
+        $frames[] = ($frame['class'] ?? '') . '::' . $frame['function'];
+    }
+
+    expect($ok->getStatusCode())->toBe(200)
+        ->and($frames)->toContain(CallableDispatcher::class . '::dispatch')
+        ->and($scalars)->not->toBe([])
+        ->and(implode("
+", $scalars))->not->toContain($token)
+        ->and($failure->getTraceAsString())->not->toContain($token);
 });
