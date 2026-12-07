@@ -4,6 +4,7 @@ require_once __DIR__ . '/../Support/FakeModels.php';
 require_once __DIR__ . '/../Support/SCommerceStubs.php';
 
 use AvoucherTests\Fake\FakeOrder;
+use Elcreator\aFina\Commerce\OrderProviderInterface;
 use Elcreator\aFina\Events\EventPublisher;
 use Elcreator\aFina\Events\IntegrationEvent;
 use Elcreator\aFina\Finance\Data\ExecutionContext;
@@ -602,11 +603,17 @@ function avoucherFinanceCounts(): array
         'payments' => 'afina_payments', 'transactions' => 'afina_transactions', 'events' => 'afina_events', 'deliveries' => 'afina_deliveries']);
 }
 
-/** The real aFina sCommerce adapter over the test orders, as the order source of the issuing consumers. */
+/**
+ * The real aFina sCommerce adapter over the test orders, as the order source of the issuing consumers.
+ * OrderProviderInterface is bound to it as SCommerceBootstrap binds it; the bootstrap itself would also
+ * attach its order observers and listeners, which publish order events of their own.
+ */
 function avoucherAdapter(): SCommerceAdapter
 {
+    $app = Container::getInstance();
     $adapter = new SCommerceAdapter(FakeOrder::class, new OrderMapper(), new OrderIngest(app(EventPublisher::class)));
-    Container::getInstance()->instance(SCommerceAdapter::class, $adapter);
+    $app->instance(SCommerceAdapter::class, $adapter);
+    $app->bindIf(OrderProviderInterface::class, static fn ($app) => $app->make(SCommerceAdapter::class));
 
     return $adapter;
 }

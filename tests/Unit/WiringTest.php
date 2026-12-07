@@ -1,5 +1,6 @@
 <?php
 
+use Elcreator\aFina\Commerce\OrderProviderInterface;
 use Elcreator\aFina\Delivery\PermanentIntegrationException;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aVoucher\aVoucherServiceProvider;
@@ -84,6 +85,19 @@ it('uses the bound aFina sCommerce adapter when no provider interface is bound',
 
     expect(avoucherDeliver($app, avoucherCapture())->receipt['issued'])->toBe(1)
         ->and($shop->loads)->toBe(1);
+});
+
+it('prefers the bound OrderProviderInterface over a bare aFina sCommerce adapter', function () {
+    $app = avoucherBoot();
+    $adapter = new AvoucherFakeShop();
+    $shop = new AvoucherFakeShop();
+    $shop->orders['1001'] = avoucherOrder([avoucherLine('GIFT-25')]);
+    $app->instance(OrderSource::SCOMMERCE_ADAPTER, $adapter);
+    $app->instance(OrderProviderInterface::class, $shop);
+
+    expect(avoucherDeliver($app, avoucherCapture())->receipt['issued'])->toBe(1)
+        ->and($shop->loads)->toBe(1)
+        ->and($adapter->loads)->toBe(0);
 });
 
 it('skips without loading the order while no gift card SKU is configured', function () {

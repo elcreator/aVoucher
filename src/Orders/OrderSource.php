@@ -7,9 +7,10 @@ use Elcreator\aVoucher\GiftCards\IssueFailure;
 use Illuminate\Contracts\Container\Container;
 
 /**
- * The shop's orders, found only through container bindings: a bound OrderProviderInterface,
- * else the aFina sCommerce adapter (aFina binds the concrete class only, and only when sCommerce
- * is present), else a clear failure. Never resolves an unbound class.
+ * The shop's orders, found only through container bindings: a bound OrderProviderInterface (aFina
+ * binds it to its sCommerce adapter since K37), else the bare aFina sCommerce adapter that older
+ * aFina versions bind alone, else a clear failure. Never resolves an unbound class. The adapter
+ * fallback can go once composer requires an aFina release with the interface binding.
  */
 final class OrderSource
 {
