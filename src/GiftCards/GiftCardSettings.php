@@ -15,6 +15,7 @@ final readonly class GiftCardSettings
     /**
      * @param list<string> $skus uppercase
      * @param list<string> $issueOn payment ledger kinds
+     * @param list<int> $paidStatuses order payment statuses that mean fully paid
      * @param array{name?: string, email?: string, message?: string} $recipientFields
      */
     public function __construct(
@@ -28,6 +29,7 @@ final readonly class GiftCardSettings
         public int $guestLinkDays = 30,
         public array $recipientFields = [],
         public string $orderSource = 'scommerce',
+        public array $paidStatuses = [3],
     ) {
     }
 
@@ -49,7 +51,13 @@ final readonly class GiftCardSettings
             max(1, (int) ($delivery['guest_link_days'] ?? 30)),
             array_filter(array_map('strval', (array) ($cards['recipient_fields'] ?? self::RECIPIENT_FIELDS))),
             trim((string) ($delivery['order_source'] ?? 'scommerce')) ?: 'scommerce',
+            array_values(array_map('intval', (array) ($cards['paid_statuses'] ?? [3]))),
         );
+    }
+
+    public function isPaid(int $paymentStatus): bool
+    {
+        return in_array($paymentStatus, $this->paidStatuses, true);
     }
 
     public function isGiftCard(OrderLine $line): bool

@@ -102,7 +102,7 @@ it('ignores its own events and other event types', function () {
         $capture->occurred_at, $capture->recorded_at, $capture->correlation_id, null, ['environment' => 'live']);
 
     expect($subscriber->handle($other)->receipt)->toBe(['skipped' => 'not_handled'])
-        ->and($subscriber->eventTypes())->toBe(['PaymentCaptured']);
+        ->and($subscriber->eventTypes())->toBe(['PaymentCaptured', 'OrderCreated', 'OrderUpdated']);
 });
 
 it('boots: snippet, views, translations and a route when a router exists', function () {
@@ -172,5 +172,56 @@ it('wires the gift card and promo bridges only on PHP 8.4 with sCommerce present
     $php84 = PHP_VERSION_ID >= 80400;
 
     expect($code)->toBe(0)
-        ->and(json_decode(implode("\n", $out), true))->toBe(['supported' => $php84, 'wired' => $php84, 'listens' => $php84, 'promo' => $php84, 'promoListens' => $php84]);
+        ->and(json_decode(implode("\n", $out), true))->toBe(['supported' => $php84, 'wired' => $php84, 'listens' => $php84, 'promo' => $php84, 'promoListens' => $php84, 'sources' => ['giftcard']]);
+});
+
+it('does not wire the gift card payment without aFina Finance, so no card is paid without its Finance fact', function () {
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/with-scommerce.php')) . ' no-finance 2>&1', $out, $code);
+    $php84 = PHP_VERSION_ID >= 80400;
+
+    expect($code)->toBe(0)
+        ->and(json_decode(implode("\n", $out), true))->toBe(['supported' => $php84, 'wired' => false, 'listens' => $php84, 'promo' => $php84, 'promoListens' => $php84, 'sources' => []]);
+});
+
+it('reserves the giftcard internal payment source on the Finance registry, also when it is resolved later', function () {
+    $early = avoucherBoot([], false);
+    $early->make(Elcreator\aFina\Finance\ProviderRegistry::class);
+    (new aVoucherServiceProvider($early))->register();
+    $late = avoucherBoot();
+
+    expect($early->make(Elcreator\aFina\Finance\ProviderRegistry::class)->internalSources())->toBe(['giftcard'])
+        ->and($late->resolved(Elcreator\aFina\Finance\ProviderRegistry::class))->toBeFalse()
+        ->and($late->make(Elcreator\aFina\Finance\ProviderRegistry::class)->internalSources())->toBe(['giftcard']);
+});
+
+it('passes only the source, id, payment status and environment of an order event', function () {
+    $app = avoucherBoot();
+    $app->make(SubscriptionRegistry::class);
+    $order = avoucherOrder([avoucherLine('GIFT-25')], contact: ['email' => 'buyer@example.test', 'phone' => '+421900000000']);
+
+    $payload = avoucherView($app, avoucherIngested($order))->payload;
+    // Pruned objects and lists stay as empty shells; nothing of their content remains.
+    $kept = array_filter($payload, static function ($v): bool {
+        $data = json_decode((string) json_encode($v), true);
+        $leaves = 0;
+        is_array($data) ? array_walk_recursive($data, static function () use (&$leaves) {
+            $leaves++;
+        }) : $leaves++;
+
+        return $leaves > 0;
+    });
+
+    expect(array_keys($kept))->toEqualCanonicalizing(['source', 'local_id', 'payment_status', 'environment'])
+        ->and(json_encode($payload))->not->toContain('buyer@example.test')->not->toContain('GIFT-25');
+});
+
+it('fails MINIMISATION_POLICY_MISSING on an order event when the operator policy drops the payment status', function () {
+    $app = avoucherBoot();
+    $app['config']->set(AVOUCHER_RECIPIENTS, [AVOUCHER_LIVE => ['mode' => 'allowlist', 'allow' => ['/ledger_kind', '/environment', '/allocations/*/order_local_id'], 'mask' => []]]);
+    avoucherShop($app, avoucherOrder([avoucherLine('GIFT-25')]));
+
+    $e = avoucherCaught(fn () => avoucherDeliver($app, avoucherIngested(avoucherOrder([avoucherLine('GIFT-25')]))));
+
+    expect($e)->toBeInstanceOf(PermanentIntegrationException::class)
+        ->and($e->getMessage())->toStartWith('MINIMISATION_POLICY_MISSING:');
 });

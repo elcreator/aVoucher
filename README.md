@@ -12,9 +12,10 @@ The two never share a booking path: a gift card is never a discount, and a promo
 This release issues gift cards for paid orders, delivers them at once, and lets customers pay with them at checkout. It
 also lets customers enter promo codes at checkout (see [Promo codes](#promo-codes)).
 
-Requirements: PHP 8.3+, Evolution CMS 3.5.9+ and aFina. sCommerce 1.4.2+ is the shop (it needs PHP 8.4). Issuing reaches
-the shop only through aFina's order provider. Paying with a card uses the sCommerce payments ledger (`PaymentFlow`) and
-is wired only when sCommerce and PHP 8.4 are present; without them the package loads and issues cards as before. The
+Requirements: PHP 8.3+, Evolution CMS 3.5.9+ and aFina with Finance (K21+). sCommerce 1.4.2+ is the shop (it needs PHP
+8.4). Issuing reaches the shop only through aFina's order provider. Paying with a card records an aFina Finance capture
+and a row of the sCommerce payments ledger (`PaymentFlow`). It is wired only when sCommerce, PHP 8.4 and aFina Finance
+are present; without them the package loads and issues cards as before. The
 rest of an order that the cards do not cover is paid through aFina's sCommerce payment methods. Promo codes are applied
 to orders only when sCommerce reports its order events (`supportsIntegration('order-events')`) on PHP 8.4. aVoucher does
 not need aSync.
@@ -39,19 +40,35 @@ The **face value** is the line's unit price, in the order currency. A line with 
 
 ## Issuing
 
-aVoucher subscribes to aFina's `PaymentCaptured` event, with two consumers:
+aVoucher subscribes to aFina's `PaymentCaptured` event and to the order events `OrderCreated` and `OrderUpdated`, with
+two consumers:
 
-- `avoucher/live/giftcards.v1` takes live payments;
-- `avoucher/test/giftcards.v1` takes test payments.
+- `avoucher/live/giftcards.v1` takes live payments and orders;
+- `avoucher/test/giftcards.v1` takes test payments and orders.
 
-A payment issues cards only when its ledger kind is in `gift_cards.issue_on` (`final` and `manual` by default). A
-`deposit` is not full payment, so it issues nothing. The payment event only names the order; the order itself is always
-loaded from the shop through `OrderProviderInterface`. If that interface is not bound, aVoucher uses the bound aFina
-sCommerce adapter. If neither is bound, the delivery fails with `ORDER_SOURCE_MISSING` (no fatal error).
+Cards are issued only for a **fully paid** order:
+
+- A payment is a trigger only when its ledger kind is in `gift_cards.issue_on` (`final` and `manual` by default). A
+  `deposit` is not full payment, so it issues nothing.
+- The order is then loaded from the shop. If its payment status is not in `gift_cards.paid_statuses` (`[3]`, sCommerce's
+  "paid"), the delivery succeeds with `skipped: awaiting_full_payment` and issues nothing. A partly paid order (for
+  example a gift card paid part of it) gets its cards with the payment that completes it.
+- An order event whose `payment_status` is in `paid_statuses` issues as well. The ledger consumer of aFina
+  (`afina/scommerce/ledger.v1`) may record a gateway capture after aVoucher saw it, which would leave the order "partly
+  paid" for that capture. When sCommerce then reports the paid status, aFina publishes `OrderUpdated` and the cards are
+  issued. An event that reports another status is skipped (`not_paid`) without reading the shop. An event of another
+  order source than `delivery.order_source` is skipped (`other_source`).
+- A manager who marks an order paid in sCommerce therefore issues its cards, as a manual payment would.
+
+The events only name the order; the order itself is always loaded from the shop through `OrderProviderInterface`. If
+that interface is not bound, aVoucher uses the bound aFina sCommerce adapter. If neither is bound, the delivery fails
+with `ORDER_SOURCE_MISSING` (no fatal error).
 
 Each consumer installs an allowlist minimisation policy, unless the operator configured one for the same consumer id.
 The policy passes only `/allocations/*/commerce_source`, `/allocations/*/order_local_id`, `/ledger_kind` and
-`/environment`.
+`/environment` of a payment, and `/source`, `/local_id`, `/payment_status` and `/environment` of an order event. The
+order's contact data and lines never reach the consumer. An operator policy written before 0.4.0 lacks the order event
+paths: order events then fail with `MINIMISATION_POLICY_MISSING`, so add the three paths.
 
 **Exactly once.** One card is issued per unit, keyed by environment, order, line and unit number. A repeated event,
 webhook or redelivery finds the existing card and issues nothing.
@@ -210,6 +227,29 @@ The aVoucher field is the single place where a code is accepted, and the single 
 The amount always comes from the server: `payment_request`, else the unpaid rest from the ledger. The method result,
 which sCommerce merges into `payment_info`, carries redemption ids, `****-WP4C` and amounts only.
 
+### aFina Finance
+
+aVoucher registers the internal payment source `giftcard` with aFina Finance
+(`ProviderRegistry::registerInternalSource()`). Every card payment is recorded with `InternalPayments::capture()`:
+
+| Field | Value |
+|---|---|
+| `source` / `provider` | `giftcard` |
+| `reference` / `provider_ref` | the redemption id (`avoucher_redemptions.uuid`) |
+| `method_code` | `giftcard` |
+| `ledger_kind` | the ledger kind below |
+| order | commerce source `scommerce`, the sCommerce order id |
+
+This writes a captured Finance payment, its journal row and one canonical `PaymentCaptured`. The event has the gateway
+shape, without a connection or provider account. Consumers such as aDolibarr and aSync therefore see a card payment
+like any other payment. In aDolibarr the method code is `giftcard`: the default trigger (`sales_order.export_on =
+payment_captured`) exports the order, and `sales_order.export_on_by_payment_method` can give `giftcard` its own trigger.
+Map the method to a Dolibarr payment mode whose account is the gift card liability, not a bank account (see
+[Accounting](#accounting)).
+
+The capture needs Finance in the same database connection as aVoucher's tables. Without Finance the gift card payment
+method is not wired, and a refused capture refuses the payment. A card is never debited without its Finance fact.
+
 ### The sCommerce ledger
 
 Every card payment is one row of the sCommerce payments ledger, written with `PaymentFlow::record()`:
@@ -218,15 +258,26 @@ Every card payment is one row of the sCommerce payments ledger, written with `Pa
 |---|---|
 | `kind` | the kind of `payment_request` (`final` or `deposit`), else `final` |
 | `status` | `captured` (holds never reach the ledger) |
-| `provider` | `giftcard`, or `giftcard-test` for test orders |
+| `provider` | `giftcard-live`, or `giftcard-test` for test orders (`SCommerceLedger::provider()`) |
 | `providerRef` | the redemption id (`avoucher_redemptions.uuid`) |
-| `metadata` | `environment`, `card` (`****-WP4C`), `issuer`, `source: avoucher` |
+| `metadata` | `environment`, `card` (`****-WP4C`), `issuer`, `source: avoucher`, `afina_payment_id`, `afina_fact_id`, `method_code` |
+
+The provider key is the one aFina's ledger consumer (`afina/scommerce/ledger.v1`) derives from the `PaymentCaptured`
+(`<provider>-<environment>`), and the reference is the same. When that consumer handles the card's event, `PaymentFlow`
+finds the row and adds none, so the order is not counted as paid twice.
 
 A refund back onto a card is a `refund` / `refunded` row with providerRef the credit id (`avoucher_credits.uuid`) and
 `parentProviderRef` the redemption id.
 
-The card debit, the journal entry and the ledger row are written in one transaction. If the ledger refuses the row, the
-debit is rolled back and the hold stays, so a retry records the same reference.
+The card debit, the journal entry, the Finance capture with its event and the ledger row are written in one
+transaction. If the ledger or Finance refuses, all of them are rolled back and the hold stays, so a retry records the
+same reference.
+
+**Rows from before 0.4.0.** Live card payments of 0.2 and 0.3 were written with provider `giftcard` (test payments
+already used `giftcard-test`). They stay as they are: they emitted no `PaymentCaptured`, so no consumer writes a second
+row for them, and the ledger of sCommerce is not migrated. Refunds of such a payment are written under `giftcard`, the
+provider of their parent row. These payments are not in aFina Finance, so a Finance-based export (aDolibarr, aSync) does
+not know them; book them from the sCommerce ledger.
 
 A hold is never written to the ledger as `pending` or `authorized`. sCommerce counts such rows as allocated money, so an
 abandoned checkout would block paying the order with another method. Holds live only in aVoucher's tables.
@@ -453,16 +504,17 @@ Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibar
 - **Sale of a card.** The order line is a customer advance, not revenue. Book it to a liability account ("gift cards
   outstanding"), without output VAT for a multi-purpose voucher. A single-purpose voucher (place of supply and VAT rate
   known at sale) is taxed at sale instead; the package does not tell the two apart.
-- **Payment by card.** The `giftcard` ledger row is a payment of the order, like a card or bank payment, but its
-  counter-account is the liability above, not a bank account. The order's revenue and VAT are booked as usual, at
-  redemption.
+- **Payment by card.** The `giftcard-live` ledger row and its Finance capture (method code `giftcard`) are a payment
+  of the order, like a card or bank payment, but the counter-account is the liability above, not a bank account. The
+  order's revenue and VAT are booked as usual, at redemption.
 - **Refund onto a card.** A `refund` row from `giftcard` moves the amount back to the liability.
 - **Unused balances.** Expired or never-spent balances stay a liability until the shop releases them under its local
   rules.
 - **Test payments.** `giftcard-test` rows belong to test orders and are never exported.
 
-Gift card payments are written to the sCommerce ledger directly. They do not pass through aFina Finance, so they emit no
-aFina `PaymentCaptured` event; an export that reads aFina payments must read the sCommerce ledger for them.
+Since 0.4.0 each gift card payment is an aFina Finance capture with its own `PaymentCaptured` (method code `giftcard`),
+so an export that reads aFina payments sees it. Refunds onto a card are not recorded in Finance yet, because Finance has
+no refund event; they are only in the sCommerce ledger and in `avoucher_credits`.
 
 ### Promo codes
 

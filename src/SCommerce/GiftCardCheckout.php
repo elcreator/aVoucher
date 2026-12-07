@@ -3,7 +3,10 @@
 namespace Elcreator\aVoucher\SCommerce;
 
 use Elcreator\aFina\Events\Money;
+use Elcreator\aFina\Finance\Internal\InternalCapture;
+use Elcreator\aFina\Finance\Internal\InternalPayments;
 use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
+use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Redemption\Capture;
@@ -20,15 +23,19 @@ use Seiger\sCommerce\Payment\PaymentSchedule;
 /**
  * What the gift card payment method does: pays an sCommerce order from the session's held cards.
  *
- * Each card's payment is one `captured` row of the sCommerce payments ledger, provider `giftcard`
- * (`giftcard-test` for test orders), providerRef the redemption id. No pending or authorized row
- * is ever written: holds live in aVoucher's own tables, so an abandoned checkout leaves nothing in
- * the ledger that would count as allocated money. The rest, if any, is paid by another method
- * through its pay link, which sCommerce asks only for the unpaid rest.
+ * Each card's payment is an aFina Finance capture of the internal source `giftcard` (one
+ * PaymentCaptured) and one `captured` row of the sCommerce payments ledger, provider
+ * `giftcard-live` / `giftcard-test` as aFina's ledger consumer keys it, providerRef the redemption
+ * id; both are written in the debit's transaction, so the consumer finds the row and adds none.
+ * No pending or authorized row is ever written: holds live in aVoucher's own tables, so an
+ * abandoned checkout leaves nothing in the ledger that would count as allocated money. The rest,
+ * if any, is paid by another method through its pay link, which sCommerce asks only for the unpaid rest.
  */
 final class GiftCardCheckout
 {
-    public const NAME = 'giftcard';
+    public const NAME = aVoucherServiceProvider::PAYMENT_SOURCE;
+    /** Ledger provider of live card payments written before 0.4.0; their refunds keep it. */
+    public const LEGACY_LIVE_PROVIDER = 'giftcard';
     public const ORDER_SOURCE = 'scommerce';
 
     public const REQUIRED = 'GIFTCARD_REQUIRED';
@@ -46,13 +53,26 @@ final class GiftCardCheckout
         private GiftCardBalance $balance,
         private RedeemSettings $settings,
         private LoggerInterface $logger,
+        private InternalPayments $payments,
     ) {
     }
 
-    /** Ledger namespace of an order environment. */
+    /** Ledger namespace of an order environment, as aFina's sCommerce ledger consumer writes it. */
     public static function provider(string $environment): string
     {
-        return $environment === CodeRepository::LIVE ? self::NAME : self::NAME . '-' . CodeRepository::TEST;
+        return SCommerceLedger::provider(self::NAME, $environment === CodeRepository::LIVE ? CodeRepository::LIVE : CodeRepository::TEST);
+    }
+
+    /** Ledger provider of a redemption's payment row: the current key, or the legacy one if the row was written under it. */
+    public static function paymentProvider(string $redemptionUuid, string $environment): string
+    {
+        $provider = self::provider($environment);
+
+        if ($environment !== CodeRepository::LIVE || (new PaymentFlow())->findByProviderRef($provider, $redemptionUuid) !== null) {
+            return $provider;
+        }
+
+        return (new PaymentFlow())->findByProviderRef(self::LEGACY_LIVE_PROVIDER, $redemptionUuid) !== null ? self::LEGACY_LIVE_PROVIDER : $provider;
     }
 
     /** The order's stored checkout environment: no context is live, any other stored value test (as sCommerce). */
@@ -206,10 +226,23 @@ final class GiftCardCheckout
         return $out;
     }
 
-    /** One `captured` ledger row per card payment; runs inside the debit's transaction. */
+    /**
+     * The Finance capture, then one `captured` ledger row per card payment; runs inside the debit's
+     * transaction, so a refusal of either rolls back the debit, the fact, its event and the row.
+     */
     private function record(Model $order, Capture $capture, string $environment): void
     {
         $money = new Money($capture->amountMinor, $capture->currency);
+        $fact = $this->payments->capture(new InternalCapture(
+            source: self::NAME,
+            reference: $capture->uuid,
+            money: $money,
+            environment: $environment,
+            ledgerKind: $capture->kind,
+            commerceSource: self::ORDER_SOURCE,
+            orderLocalId: (string) $order->getKey(),
+            methodCode: self::NAME,
+        ));
 
         (new PaymentFlow())->record($order, new LedgerEntry(
             $capture->kind,
@@ -219,7 +252,8 @@ final class GiftCardCheckout
             self::provider($environment),
             $capture->uuid,
             null,
-            ['environment' => $environment, 'card' => CodeVault::mask($capture->last4), 'issuer' => $capture->issuer, 'source' => 'avoucher'],
+            ['environment' => $environment, 'card' => CodeVault::mask($capture->last4), 'issuer' => $capture->issuer, 'source' => 'avoucher',
+                'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME],
         ));
     }
 

@@ -28,6 +28,8 @@ return [
         'require_virtual' => true,
         // Payment ledger kinds that issue cards. A deposit is not full payment, so it does not.
         'issue_on' => ['final', 'manual'],
+        // Order payment statuses (the shop's own codes) that mean fully paid; cards wait for one. sCommerce: 3 = paid.
+        'paid_statuses' => [3],
         // Days a card stays valid after issue; 0 = no expiry. Check the minimum your jurisdiction requires.
         'valid_days' => (int) env('AVOUCHER_GIFT_CARD_VALID_DAYS', 0),
         // Upper bound of cards per order line, against a mistyped quantity.

@@ -3,6 +3,7 @@
 namespace Elcreator\aVoucher;
 
 use Elcreator\aFina\Events\SubscriptionRegistry;
+use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Security\Crypt;
 use Elcreator\aVoucher\Codes\CodeGenerator;
 use Elcreator\aVoucher\Codes\CodeRepository;
@@ -65,7 +66,10 @@ class aVoucherServiceProvider extends ServiceProvider
 {
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
-    public const VERSION = '0.3.0';
+    public const VERSION = '0.4.0';
+
+    /** aFina Finance internal payment source of card payments: PaymentCaptured `provider` and `method_code`. */
+    public const PAYMENT_SOURCE = 'giftcard';
 
     /** Classes the gift card payment needs; the bridge is wired only when all exist (and PHP 8.4). */
     public const SCOMMERCE_CLASSES = [
@@ -74,8 +78,10 @@ class aVoucherServiceProvider extends ServiceProvider
         'Seiger\sCommerce\Payment\PaymentFlow',
         'Seiger\sCommerce\Payment\LedgerEntry',
         'Seiger\sCommerce\Interfaces\InstallmentPaymentMethodInterface',
-        // aFina's sCommerce payment bridge (K18): its ledger amount helpers.
+        // aFina's sCommerce payment bridge (K18): its ledger amount helpers and provider keys.
         'Elcreator\aFina\SCommerce\Payments\SCommerceLedger',
+        // aFina Finance internal payment sources (K21): each card payment is a Finance capture.
+        'Elcreator\aFina\Finance\Internal\InternalPayments',
     ];
 
     /** Classes the promo code bridge needs besides sCommerce's order events. */
@@ -206,6 +212,15 @@ class aVoucherServiceProvider extends ServiceProvider
             static fn (): string => (string) evo()->getLoginUserID('web'),
         ));
         $this->app->bind(GuestLinkController::class);
+
+        // The source id is reserved on Finance's own registry once it exists, never on a throwaway instance.
+        $source = static fn (ProviderRegistry $providers) => $providers->registerInternalSource(self::PAYMENT_SOURCE);
+
+        if ($this->app->resolved(ProviderRegistry::class)) {
+            $source($this->app->make(ProviderRegistry::class));
+        } else {
+            $this->app->afterResolving(ProviderRegistry::class, $source);
+        }
 
         // Consumers go in when the registry appears: before the delivery worker reads the
         // minimisation policy, and never while the provider registers.

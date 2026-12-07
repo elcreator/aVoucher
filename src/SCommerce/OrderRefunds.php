@@ -45,7 +45,8 @@ final class OrderRefunds
                     'refunded',
                     SCommerceLedger::amount(new Money($credit->amountMinor, $credit->currency)),
                     $credit->currency,
-                    GiftCardCheckout::provider($environment),
+                    // The parent's provider: a payment from before 0.4.0 keeps its legacy key.
+                    GiftCardCheckout::paymentProvider($credit->redemptionUuid, $environment),
                     $credit->uuid,
                     $credit->redemptionUuid,
                     ['environment' => $environment, 'source' => 'avoucher'],

@@ -16,22 +16,34 @@ use Elcreator\aVoucher\Orders\OrderSource;
 use Illuminate\Contracts\Config\Repository as Config;
 
 /**
- * Consumer of one environment: a qualifying PaymentCaptured issues the gift cards of the orders
- * its allocations name and emails them. The payment event only says which order; the order is
- * always loaded from the shop. Receipts and errors carry counts and ids, never a code or an email.
+ * Consumer of one environment: issues the gift cards of a fully paid order and emails them.
+ *
+ * A qualifying PaymentCaptured issues for the orders its allocations name, but only once the
+ * order is fully paid; a partial payment is skipped (`awaiting_full_payment`). Because the shop's
+ * ledger may record a gateway capture after this consumer saw it, the order's own
+ * OrderCreated/OrderUpdated reporting a paid status issues as well. The events only say which
+ * order; the order is always loaded from the shop. Receipts and errors carry counts and ids,
+ * never a code or an email.
  */
 final class GiftCardSubscriber implements EventSubscriberInterface
 {
     public const SOURCE = 'avoucher';
     public const VERSION = 'v1';
 
+    /** aFina order events (OrderIngest) whose payment status may complete an order. */
+    public const ORDER_EVENTS = ['OrderCreated', 'OrderUpdated'];
+
+    public const AWAITING = 'awaiting_full_payment';
+
     /**
-     * Minimisation policy (K10): the order link, the ledger kind (only full payments issue) and
-     * the environment. Amounts, provider data and the execution context stay out.
+     * Minimisation policy (K10): the order link, the ledger kind and the environment of a capture;
+     * the source, id and payment status of an order event. Amounts, provider data, the execution
+     * context and the order's contact and lines stay out.
      */
     public const MINIMISATION = [
         'mode' => 'allowlist',
-        'allow' => ['/allocations/*/commerce_source', '/allocations/*/order_local_id', '/ledger_kind', '/environment'],
+        'allow' => ['/allocations/*/commerce_source', '/allocations/*/order_local_id', '/ledger_kind', '/environment',
+            '/source', '/local_id', '/payment_status'],
         'mask' => [],
     ];
 
@@ -59,7 +71,7 @@ final class GiftCardSubscriber implements EventSubscriberInterface
 
     public function eventTypes(): array
     {
-        return [PaymentCaptured::TYPE];
+        return [PaymentCaptured::TYPE, ...self::ORDER_EVENTS];
     }
 
     /**
@@ -83,15 +95,20 @@ final class GiftCardSubscriber implements EventSubscriberInterface
     {
         $payload = $event->payload;
 
-        if ($event->source === self::SOURCE || $event->event_type !== PaymentCaptured::TYPE) {
+        if ($event->source === self::SOURCE) {
+            return DeliveryOutcome::succeeded(['skipped' => 'not_handled']);
+        }
+
+        if (in_array($event->event_type, self::ORDER_EVENTS, true)) {
+            return $this->onOrder($event);
+        }
+
+        if ($event->event_type !== PaymentCaptured::TYPE) {
             return DeliveryOutcome::succeeded(['skipped' => 'not_handled']);
         }
 
         if (!array_key_exists('ledger_kind', $payload)) {
-            throw new PermanentIntegrationException(
-                'MINIMISATION_POLICY_MISSING: the consumer received the observe-only view without the order link.',
-                'aVoucher::global.error_minimisation_policy_missing',
-            );
+            throw self::policyMissing();
         }
 
         if (($payload['environment'] ?? 'live') !== $this->environment) {
@@ -106,19 +123,67 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'no_gift_card_skus']);
         }
 
-        $issued = $existing = $mailed = 0;
-        $refusals = [];
+        $orderIds = [];
 
         foreach ((array) ($payload['allocations'] ?? []) as $allocation) {
             $orderId = is_array($allocation) ? (string) ($allocation['order_local_id'] ?? '') : '';
 
-            if ($orderId === '') {
-                continue;
+            if ($orderId !== '') {
+                $orderIds[] = $orderId;
             }
+        }
 
+        return $this->issueFor($orderIds, $event->event_id);
+    }
+
+    /** An order event: issues only when it reports a paid status, after loading the order again. */
+    private function onOrder(IntegrationEvent $event): DeliveryOutcome
+    {
+        $payload = $event->payload;
+
+        if (!array_key_exists('payment_status', $payload)) {
+            throw self::policyMissing();
+        }
+
+        if (($payload['environment'] ?? 'live') !== $this->environment) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_environment']);
+        }
+
+        // Ids of another order source mean nothing to the bound order provider.
+        if ((string) ($payload['source'] ?? $event->source) !== $this->settings->orderSource) {
+            return DeliveryOutcome::succeeded(['skipped' => 'other_source']);
+        }
+
+        if (!$this->settings->isPaid((int) $payload['payment_status'])) {
+            return DeliveryOutcome::succeeded(['skipped' => 'not_paid']);
+        }
+
+        if ($this->settings->skus === []) {
+            return DeliveryOutcome::succeeded(['skipped' => 'no_gift_card_skus']);
+        }
+
+        $orderId = (string) ($payload['local_id'] ?? $event->source_entity_id);
+
+        return $this->issueFor($orderId === '' ? [] : [$orderId], $event->event_id);
+    }
+
+    /** @param list<string> $orderIds */
+    private function issueFor(array $orderIds, string $eventId): DeliveryOutcome
+    {
+        $issued = $existing = $mailed = $awaiting = 0;
+        $refusals = [];
+
+        foreach ($orderIds as $orderId) {
             try {
                 $order = $this->order($orderId);
-                $report = $this->issuer()->issue($order, $this->environment, $event->event_id);
+
+                // The shop's ledger decides: a partial payment waits for the capture that completes it.
+                if (!$this->settings->isPaid($order->paymentStatus)) {
+                    $awaiting++;
+                    continue;
+                }
+
+                $report = $this->issuer()->issue($order, $this->environment, $eventId);
                 $issued += $report->issued;
                 $existing += $report->existing;
                 $refusals = [...$refusals, ...$report->refusals];
@@ -143,7 +208,19 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             );
         }
 
-        return DeliveryOutcome::succeeded(['issued' => $issued, 'existing' => $existing, 'mailed' => $mailed]);
+        if ($awaiting > 0 && $awaiting === count($orderIds)) {
+            return DeliveryOutcome::succeeded(['skipped' => self::AWAITING]);
+        }
+
+        return DeliveryOutcome::succeeded(['issued' => $issued, 'existing' => $existing, 'mailed' => $mailed] + ($awaiting > 0 ? ['awaiting' => $awaiting] : []));
+    }
+
+    private static function policyMissing(): PermanentIntegrationException
+    {
+        return new PermanentIntegrationException(
+            'MINIMISATION_POLICY_MISSING: the consumer received the observe-only view without the order link.',
+            'aVoucher::global.error_minimisation_policy_missing',
+        );
     }
 
     private function order(string $orderId): OrderSnapshot
