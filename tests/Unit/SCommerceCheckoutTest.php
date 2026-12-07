@@ -465,6 +465,46 @@ it('refunds part of an order back onto the card through the extension point', fu
         ->and($order->fresh()->payment_status)->toBe(7);
 });
 
+it('locks the order row before the redemption and the card when crediting back, as the debit does', function () {
+    $first = avoucherCard(2000);
+    $second = avoucherCard(5000);
+    avoucherRedeemer()->apply($first['code']);
+    avoucherRedeemer()->apply($second['code']);
+    $order = avoucherScOrder(4000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    $queries = [];
+    // SQLite drops FOR UPDATE, so the order of the statements and their transaction level is what is checked.
+    DB::listen(function ($query) use (&$queries) {
+        $queries[] = [$query->sql, DB::transactionLevel()];
+    });
+
+    $credits = app(OrderRefunds::class)->refund($order->fresh(), null, 'rma-78', 'manager:3');
+
+    $all = static function (string $needle) use ($queries): array {
+        return array_keys(array_filter($queries, static fn (array $q) => str_contains($q[0], $needle)));
+    };
+    $orderLock = $all('select * from "s_orders" where "s_orders"."id" = ?')[0] ?? null;
+    $redemptionLocks = $all('select * from "avoucher_redemptions" where "uuid" = ?');
+    $cardWrites = $all('update "avoucher_gift_cards"');
+    $ledgerWrites = $all('insert into "s_order_payments"');
+
+    expect($credits)->toHaveCount(2)
+        ->and($orderLock)->not->toBeNull()
+        ->and($queries[$orderLock][1])->toBe(1)
+        ->and($redemptionLocks)->toHaveCount(2)
+        ->and($cardWrites)->toHaveCount(2)
+        ->and($ledgerWrites)->toHaveCount(2);
+
+    // Per card: redemption, then card, then the ledger row, all nested in the transaction holding the order lock.
+    foreach ([0, 1] as $i) {
+        expect($redemptionLocks[$i])->toBeGreaterThan($orderLock)
+            ->and($cardWrites[$i])->toBeGreaterThan($redemptionLocks[$i])
+            ->and($ledgerWrites[$i])->toBeGreaterThan($cardWrites[$i])
+            ->and($queries[$redemptionLocks[$i]][1])->toBe(2)
+            ->and($queries[$cardWrites[$i]][1])->toBe(2);
+    }
+});
+
 it('does not credit back on cancel when switched off', function () {
     $this->app['config']->set('cms.settings.aVoucher.redeem.credit_on_cancel', false);
     $this->app->forgetInstance(Elcreator\aVoucher\Redemption\RedeemSettings::class);

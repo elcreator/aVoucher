@@ -6,6 +6,10 @@ namespace Elcreator\aVoucher\Redemption;
  * Extension point for refunds of orders paid by gift card: the money goes back onto the card,
  * never out as cash. aFina Finance has no refund event yet; a refund subscriber, the sCommerce
  * cancel listener or a manager action calls this. Idempotent by reference.
+ *
+ * A credit locks the redemption, then the card. A caller whose `$ledger` writes to the order
+ * locks the order row first, in a transaction around the call (as `SCommerce\OrderRefunds`
+ * does), so it takes the rows in the order a payment does and the two never deadlock.
  */
 final class GiftCardRefunds
 {

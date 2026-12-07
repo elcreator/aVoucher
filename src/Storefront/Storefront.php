@@ -51,7 +51,7 @@ final class Storefront
     }
 
     /** @return array{cards: list<array<string, mixed>>, pending: bool}|null null for a foreign, altered or expired link */
-    public function guest(string $token): ?array
+    public function guest(#[\SensitiveParameter] string $token): ?array
     {
         $link = $this->links->verify($token);
 

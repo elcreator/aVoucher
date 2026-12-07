@@ -5,6 +5,7 @@ namespace Elcreator\aVoucher\Redemption;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\Keys;
+use Elcreator\aVoucher\Hooks\CodeRejected;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -36,8 +37,25 @@ final class GiftCardRedeemer
     ) {
     }
 
-    /** @param string|null $currency the cart currency when known; a card in another one is refused */
+    /**
+     * Every refusal also fires `aVoucher.CodeRejected` (without the code).
+     *
+     * @param string|null $currency the cart currency when known; a card in another one is refused
+     */
     public function apply(#[\SensitiveParameter] string $code, ?string $currency = null): ApplyResult
+    {
+        $reason = null;
+        $result = $this->attempt($code, $currency, $reason);
+
+        if (!$result->ok()) {
+            CodeRejected::fire(CodeRejected::GIFT_CARD, $reason ?? CodeRejected::reason((string) $result->error), $this->session->ip());
+        }
+
+        return $result;
+    }
+
+    /** @param string|null $reason set to the finer reason of a `GIFTCARD_INVALID` answer */
+    private function attempt(#[\SensitiveParameter] string $code, ?string $currency, ?string &$reason): ApplyResult
     {
         $sessionId = $this->session->id();
         $ip = $this->session->ip();
@@ -48,6 +66,8 @@ final class GiftCardRedeemer
             if ($allowed && $row === null) {
                 $this->limiter->fail($sessionId, $ip);
             }
+
+            $reason = !$allowed ? CodeRejected::RATE_LIMITED : ($row === null ? CodeRejected::UNKNOWN : CodeRejected::NO_SESSION);
 
             return ApplyResult::refused(self::INVALID);
         }
@@ -64,6 +84,8 @@ final class GiftCardRedeemer
         $card = DB::table('avoucher_gift_cards')->where('code_id', $row->id)->first();
 
         if ($card === null) {
+            $reason = CodeRejected::UNKNOWN;
+
             return ApplyResult::refused(self::INVALID);
         }
 
