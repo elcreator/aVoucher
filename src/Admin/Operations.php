@@ -1,0 +1,610 @@
+<?php
+
+namespace Elcreator\aVoucher\Admin;
+
+use Carbon\Carbon;
+use Elcreator\aFina\Commerce\NotFoundException;
+use Elcreator\aFina\Events\Money;
+use Elcreator\aFina\Admin\Access;
+use Elcreator\aFina\Admin\AdminFailure;
+use Elcreator\aFina\Admin\WriteGate;
+use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\aVoucherServiceProvider;
+use Elcreator\aVoucher\Codes\CodeRepository;
+use Elcreator\aVoucher\Codes\CodeStatus;
+use Elcreator\aVoucher\Codes\CodeVault;
+use Elcreator\aVoucher\Codes\DuplicateCode;
+use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\GiftCards\GiftCardRepository;
+use Elcreator\aVoucher\GiftCards\GiftCardSettings;
+use Elcreator\aVoucher\GiftCards\IssueFailure;
+use Elcreator\aVoucher\Manager\ManagerActions;
+use Elcreator\aVoucher\Promo\PromoRepository;
+use Elcreator\aVoucher\Promo\PromoRule;
+use Elcreator\aVoucher\Promo\PromoSettings;
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * What every aVoucher MCP tool does, as plain methods over aFina's shared admin layer (K23):
+ * free of Laravel MCP and eMCP, so permissions, argument checks and the shape of every answer
+ * run in the ordinary test suite, and a manager module can call the same methods later.
+ *
+ * The manager is aFina's Access (`getLoginUserID('mgr')`; its channel names it in the journal,
+ * `mcp:<id>`); reading needs `afina_view`, changing `afina_manage`; the channel's WriteGate
+ * decides whether it may change anything at all. Answers are built from allowlists and never carry a full
+ * code: cards by their last 4 characters, generated promo codes not at all (they go to a file on
+ * the server), a chosen public promo code as typed. Free text that looks like a code is masked.
+ */
+final class Operations
+{
+    public const PAGE_LIMIT = 50;
+    public const CARD_LIMIT = 20;
+    public const JOURNAL_LIMIT = 20;
+
+    /** Where generated promo codes are written, under the site's storage directory. */
+    public const EXPORT_DIR = 'avoucher/promo-codes';
+
+    /** Journal data keys an answer may show; anything else (now or added later) stays out. */
+    private const JOURNAL_KEYS = ['redemption', 'credit', 'amount_minor', 'currency', 'balance_minor', 'order_source', 'order_local_id',
+        'promotion', 'batch', 'count', 'cards', 'reason'];
+
+    /** 12 or more code characters, optionally grouped by - or _: the shape of a gift card or generated promo code. */
+    private const CODE_SHAPE = '/(?<![0-9A-Z])(?:[2-9A-HJ-NP-Z][-_]?){11}[2-9A-HJ-NP-Z](?:[-_]?[2-9A-HJ-NP-Z])*(?![0-9A-Z])/i';
+
+    /** The same, typed as 3 or more groups of 4 separated by spaces (codes accept spaces). */
+    private const SPACED_CODE_SHAPE = '/(?<![0-9A-Z])[2-9A-HJ-NP-Z]{4}(?:\s+[2-9A-HJ-NP-Z]{4}){2,}(?![0-9A-Z])/i';
+
+    private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
+
+    public function __construct(private Container $app, private Access $access, private WriteGate $gate)
+    {
+    }
+
+    /** Changes with the package version, so connected clients re-read the tool definitions after an update. */
+    public static function revision(): string
+    {
+        return 'avoucher-' . aVoucherServiceProvider::VERSION;
+    }
+
+    /** Free text with anything shaped like a code replaced. */
+    public static function redact(string $text): string
+    {
+        return (string) preg_replace([self::CODE_SHAPE, self::SPACED_CODE_SHAPE], '[code]', $text);
+    }
+
+    // ---------------------------------------------------------------- reads
+
+    /** @param array<string, mixed> $a */
+    public function giftcards(array $a): array
+    {
+        $this->access->require(Permissions::VIEW);
+        $order = $this->text($a, 'order', 64);
+        $last4 = $this->text($a, 'last4', 64);
+        $environment = $this->environment($a);
+
+        if (($order === '') === ($last4 === '')) {
+            throw AdminFailure::invalid('order', 'Give either order (the order id) or last4 (the last 4 characters of the card code).');
+        }
+
+        $cards = $this->app->make(GiftCardRepository::class);
+
+        if ($order !== '') {
+            $rows = $cards->forOrder($this->orderSource($a), $order, $environment);
+        } else {
+            // Never echoed: an argument that is longer may be a whole code.
+            if (preg_match('/^[0-9A-Za-z]{4}$/D', $last4) !== 1) {
+                throw AdminFailure::invalid('last4', 'last4 is exactly the last 4 characters of the code, such as WP4C; never send the whole code.');
+            }
+
+            $rows = $cards->forLast4($last4, $environment, self::CARD_LIMIT + 1);
+        }
+
+        $truncated = count($rows) > self::CARD_LIMIT;
+        $journal = !array_key_exists('journal', $a) || $this->flag($a, 'journal');
+
+        return [
+            'cards' => array_map(fn (object $row) => $this->card($row, $journal), array_slice($rows, 0, self::CARD_LIMIT)),
+            'truncated' => $truncated,
+        ];
+    }
+
+    /** @param array<string, mixed> $a */
+    public function promos(array $a): array
+    {
+        $this->access->require(Permissions::VIEW);
+        [$page, $limit] = $this->paging($a);
+        $status = $this->text($a, 'status', 16);
+
+        if ($status !== '' && !in_array($status, [PromoRepository::ACTIVE, PromoRepository::DISABLED], true)) {
+            throw AdminFailure::invalid('status', 'The status is active or disabled.');
+        }
+
+        $query = DB::table('avoucher_promotions')->when($status !== '', static fn ($q) => $q->where('status', $status));
+        $total = (clone $query)->count();
+        $rows = $query->orderByDesc('id')->offset(($page - 1) * $limit)->limit($limit)->get();
+        $codes = DB::table('avoucher_promo_codes')->whereIn('promotion_id', $rows->pluck('id')->all())
+            ->selectRaw('promotion_id, count(*) as n')->groupBy('promotion_id')->pluck('n', 'promotion_id');
+        $public = DB::table('avoucher_promo_codes')->whereIn('promotion_id', $rows->pluck('id')->all())->whereNotNull('display')
+            ->orderBy('code_id')->get(['promotion_id', 'display'])->groupBy('promotion_id');
+
+        return [
+            'promotions' => $rows->map(fn (object $row) => $this->promotion($row) + [
+                'codes' => (int) ($codes[$row->id] ?? 0),
+                'public_codes' => isset($public[$row->id]) ? $public[$row->id]->pluck('display')->map(static fn ($d) => (string) $d)->all() : [],
+            ])->all(),
+            'page' => $page,
+            'limit' => $limit,
+            'total' => $total,
+        ];
+    }
+
+    /** @param array<string, mixed> $a */
+    public function promoStats(array $a): array
+    {
+        $this->access->require(Permissions::VIEW);
+        $id = $this->int($a, 'promotion', 0, 0, PHP_INT_MAX);
+        $promos = $this->app->make(PromoRepository::class);
+
+        if ($id > 0 && $promos->find($id) === null) {
+            throw AdminFailure::notFound('No promotion with that id; list them with avoucher.promos.');
+        }
+
+        $stats = $promos->stats($id > 0 ? $id : null);
+
+        return ['promotions' => array_map(static fn (array $row) => [
+            'id' => $row['id'],
+            'uuid' => $row['uuid'],
+            'name' => $row['name'],
+            'status' => $row['status'],
+            'discount' => $row['discount'],
+            'codes' => $row['codes'],
+            'single_use_codes' => $row['single_use_codes'],
+            'public_codes' => $row['public_codes'],
+            'used' => $row['used'],
+            'reserved' => $row['reserved'],
+            'max_uses' => $row['max_uses'],
+            'max_uses_per_customer' => $row['max_uses_per_customer'],
+            'test_orders' => $row['test_orders'],
+            'given' => $row['given'],
+            'starts_at' => self::time($row['starts_at']),
+            'ends_at' => self::time($row['ends_at']),
+        ], array_slice($stats, 0, self::PAGE_LIMIT))];
+    }
+
+    // ---------------------------------------------------------------- writes
+
+    /** @param array<string, mixed> $a */
+    public function giftcardResend(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $order = $this->required($a, 'order', 64);
+        $source = $this->orderSource($a);
+        $reason = $this->reason($a);
+        $rows = $this->app->make(GiftCardRepository::class)->forOrder($source, $order);
+
+        if ($rows === []) {
+            throw AdminFailure::notFound('That order has no gift cards; look them up with avoucher.giftcards.');
+        }
+
+        try {
+            // To the buyer or the recipient named at checkout, never to an address from the agent.
+            $sent = $this->app->make(ManagerActions::class)->resend($source, $order, $this->access->actorId());
+        } catch (NotFoundException) {
+            throw AdminFailure::notFound('The order source does not know that order any more.');
+        } catch (IssueFailure $e) {
+            throw new AdminFailure('avoucher.resend_failed', 'The email could not be sent (' . $e->errorCode . '); try again later or check the mail and order source settings.',
+                $e->retryable ? 503 : 422);
+        }
+
+        $this->app->make(Journal::class)->record(null, 'mcp_resend', $this->access->actorId(),
+            ['order_source' => $source, 'order_local_id' => $order, 'cards' => $sent, 'reason' => $reason]);
+
+        return [
+            'order' => ['source' => $source, 'id' => $order],
+            'emailed' => $sent,
+            'active_cards' => count(array_filter($rows, static fn (object $row) => $row->status === CodeStatus::ACTIVE)),
+        ];
+    }
+
+    /** @param array<string, mixed> $a */
+    public function promoCreate(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $reason = $this->reason($a);
+        $data = $this->promotionData($a);
+        $chosen = $this->text($a, 'code', 64);
+        $count = $this->int($a, 'generate', 0, 0, PHP_INT_MAX);
+        $max = $this->app->make(PromoSettings::class)->generateMax;
+
+        if ($count > $max) {
+            throw AdminFailure::invalid('generate', "Generate at most {$max} codes at a time.");
+        }
+
+        $promos = $this->app->make(PromoRepository::class);
+        $actor = $this->access->actorId();
+        // The code key is created outside any transaction (KeyStore), so before the one below.
+        $this->app->make(CodeRepository::class)->warmUp();
+
+        try {
+            // One transaction: a taken public code leaves no promotion behind that a retry would duplicate.
+            [$promotion, $code] = DB::transaction(function () use ($promos, $data, $chosen, $actor, $reason): array {
+                $promotion = $promos->create($data, $actor);
+                $code = $chosen === '' ? null : $promos->addChosenCode((int) $promotion->id, $chosen, $actor);
+                $this->app->make(Journal::class)->record(null, 'mcp_promo_create', $actor, ['promotion' => (int) $promotion->id, 'reason' => $reason]);
+
+                return [$promotion, $code];
+            });
+        } catch (DuplicateCode) {
+            throw new AdminFailure('avoucher.code_taken', 'That public code exists already; choose another one.', 409);
+        } catch (\InvalidArgumentException $e) {
+            throw AdminFailure::invalid($chosen !== '' && str_contains($e->getMessage(), 'chosen code') ? 'code' : 'promotion', $e->getMessage());
+        }
+
+        $out = ['promotion' => $this->promotion($promotion)];
+
+        if ($code !== null) {
+            $out['public_code'] = (string) $code->display;
+        }
+
+        if ($count > 0) {
+            $out['generated'] = $this->generate($promos, $promotion, $count, $actor);
+        }
+
+        return $out;
+    }
+
+    /** @param array<string, mixed> $a */
+    public function promoDisable(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $id = $this->int($a, 'promotion', 0, 0, PHP_INT_MAX);
+        $reason = $this->reason($a);
+        $promos = $this->app->make(PromoRepository::class);
+
+        if ($id <= 0 || $promos->find($id) === null) {
+            throw AdminFailure::notFound('No promotion with that id; list them with avoucher.promos.');
+        }
+
+        if (!$promos->disable($id, $this->access->actorId(), $reason)) {
+            throw new AdminFailure('avoucher.conflict', 'The promotion is disabled already.', 409);
+        }
+
+        return ['promotion' => $this->promotion($promos->find($id))];
+    }
+
+    /** @param array<string, mixed> $a */
+    public function giftcardVoid(array $a): array
+    {
+        $this->writeGate(true);
+        $this->access->require(Permissions::MANAGE);
+        $uuid = strtolower($this->required($a, 'card', 36));
+
+        if (preg_match(self::UUID, $uuid) !== 1) {
+            throw AdminFailure::invalid('card', 'card is the card id (uuid) from avoucher.giftcards.');
+        }
+
+        $reason = $this->reason($a);
+        $this->confirmed($a);
+        $codes = $this->app->make(CodeRepository::class);
+        $actor = $this->access->actorId();
+
+        DB::transaction(function () use ($uuid, $codes, $actor, $reason): void {
+            $codeId = DB::table('avoucher_codes')->where('uuid', $uuid)->value('id');
+            // The card row lock orders this against holds and captures of the same card.
+            $card = $codeId === null ? null : DB::table('avoucher_gift_cards')->where('code_id', $codeId)->lockForUpdate()->first();
+
+            if ($card === null) {
+                throw AdminFailure::notFound('No gift card with that id; look it up with avoucher.giftcards.');
+            }
+
+            if (DB::table('avoucher_codes')->where('id', $codeId)->value('status') !== CodeStatus::ACTIVE) {
+                throw new AdminFailure('avoucher.conflict', 'The card is void already.', 409);
+            }
+
+            if ((int) $card->held_minor > 0) {
+                throw new AdminFailure('avoucher.conflict', 'A checkout in progress holds this card; try again once it is paid or released.', 409);
+            }
+
+            if ((int) $card->balance_minor !== (int) $card->amount_minor) {
+                throw AdminFailure::refused('The card is partly spent: only an unused card is voided here. The owner settles the rest by hand.');
+            }
+
+            if (!$codes->void((int) $codeId, $actor, $reason)) {
+                throw new AdminFailure('avoucher.conflict', 'The card changed meanwhile; read it again.', 409);
+            }
+        });
+
+        return ['card' => $this->card($this->app->make(GiftCardRepository::class)->byUuid($uuid), true)];
+    }
+
+    // ---------------------------------------------------------------- views
+
+    /** @return array<string, mixed> */
+    private function card(object $row, bool $journal): array
+    {
+        $currency = (string) $row->currency;
+        $out = [
+            'id' => (string) $row->uuid,
+            'code' => CodeVault::mask((string) $row->code_last4),
+            'last4' => (string) $row->code_last4,
+            'order' => ['source' => (string) $row->order_source, 'id' => (string) $row->order_local_id],
+            'environment' => (string) $row->environment,
+            'status' => (string) $row->status,
+            'usable' => CodeRepository::usable($row),
+            'nominal_minor' => (int) $row->amount_minor,
+            'balance_minor' => (int) $row->balance_minor,
+            'held_minor' => (int) ($row->held_minor ?? 0),
+            'currency' => $currency,
+            'nominal' => (new Money((int) $row->amount_minor, $currency))->toDecimalString() . ' ' . $currency,
+            'balance' => (new Money((int) $row->balance_minor, $currency))->toDecimalString() . ' ' . $currency,
+            'expires_at' => self::time($row->expires_at),
+            'issued_at' => self::time($row->created_at),
+            'mailed' => $row->mailed_at !== null,
+        ];
+
+        if ($journal) {
+            $entries = $this->app->make(Journal::class)->forCode((int) $row->id);
+            $out['journal'] = array_map(static fn (array $entry) => [
+                'action' => $entry['action'],
+                'actor' => self::redact($entry['actor']),
+                'at' => self::time($entry['created_at']),
+                'data' => array_map(static fn ($v) => is_string($v) ? self::redact($v) : $v,
+                    array_filter(array_intersect_key($entry['data'], array_flip(self::JOURNAL_KEYS)), static fn ($v) => is_scalar($v) || $v === null)),
+            ], array_slice($entries, -self::JOURNAL_LIMIT));
+        }
+
+        return $out;
+    }
+
+    /** @return array<string, mixed> */
+    private function promotion(object $row): array
+    {
+        return [
+            'id' => (int) $row->id,
+            'uuid' => (string) $row->uuid,
+            'name' => (string) $row->name,
+            'status' => PromoRepository::running($row) ? 'running' : ((string) $row->status === PromoRepository::ACTIVE ? 'outside window' : (string) $row->status),
+            'discount' => PromoRule::fromRow($row)->offer(),
+            'used' => (int) ($row->used_count ?? 0),
+            'max_uses' => $row->max_uses === null ? null : (int) $row->max_uses,
+            'max_uses_per_customer' => $row->max_uses_per_customer === null ? null : (int) $row->max_uses_per_customer,
+            'stackable' => (bool) $row->stackable,
+            'include_shipping' => (bool) $row->include_shipping,
+            'starts_at' => self::time($row->starts_at),
+            'ends_at' => self::time($row->ends_at),
+        ];
+    }
+
+    // ---------------------------------------------------------------- promo codes
+
+    /** @return array<string, mixed> */
+    private function promotionData(array $a): array
+    {
+        $name = self::redact($this->required($a, 'name', 191));
+        $percent = $this->text($a, 'percent', 8);
+        $amount = $this->text($a, 'amount', 20);
+        $currency = strtoupper($this->text($a, 'currency', 3));
+
+        if (($percent === '') === ($amount === '')) {
+            throw AdminFailure::invalid('percent', 'Give either percent (such as 10 or 12.5) or amount with currency.');
+        }
+
+        if ($percent !== '' && (preg_match('/^\d{1,3}(\.\d{1,2})?$/D', $percent) !== 1 || (float) $percent <= 0 || (float) $percent > 100)) {
+            throw AdminFailure::invalid('percent', 'percent is more than 0 and at most 100, with up to 2 decimals.');
+        }
+
+        $minimum = $this->text($a, 'min_subtotal', 20);
+
+        return [
+            'name' => $name,
+            'type' => $percent !== '' ? PromoRule::PERCENT : PromoRule::FIXED,
+            'percent_bp' => $percent === '' ? null : (int) round((float) $percent * 100),
+            'amount_minor' => $amount === '' ? null : $this->money('amount', $amount, $currency),
+            'currency' => $currency === '' ? null : $currency,
+            'min_subtotal_minor' => $minimum === '' ? null : $this->money('min_subtotal', $minimum, $currency),
+            'skus' => $this->list($a, 'skus'),
+            'category_ids' => array_map('intval', $this->list($a, 'categories')),
+            'max_uses' => $this->limit($a, 'max_uses'),
+            'max_uses_per_customer' => $this->limit($a, 'max_uses_per_customer'),
+            'starts_at' => $this->date($a, 'starts'),
+            'ends_at' => $this->date($a, 'ends'),
+            'stackable' => $this->flag($a, 'stackable'),
+            'include_shipping' => $this->flag($a, 'shipping'),
+        ];
+    }
+
+    /**
+     * Single-use codes go to a new file in the site's storage directory, which the owner fetches
+     * from the server; the answer names the file, never a code.
+     *
+     * @return array{count: int, batch: string, file: string}
+     */
+    private function generate(PromoRepository $promos, object $promotion, int $count, string $actor): array
+    {
+        $root = rtrim(str_replace('\\', '/', defined('EVO_STORAGE_PATH') ? (string) EVO_STORAGE_PATH : sys_get_temp_dir()), '/');
+        $relative = self::EXPORT_DIR . '/promotion-' . (int) $promotion->id . '-' . Carbon::now()->format('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.txt';
+        $path = $root . '/' . $relative;
+        $failed = static fn (string $why) => new AdminFailure('avoucher.generate_failed',
+            "Promotion {$promotion->id} was created, but its codes were not generated ({$why}). Generate them with avoucher:promo:generate.", 500,
+            ['promotion' => (int) $promotion->id]);
+
+        if (!is_dir(dirname($path)) && !@mkdir(dirname($path), 0700, true) && !is_dir(dirname($path))) {
+            throw $failed('the storage directory cannot be created');
+        }
+
+        $out = @fopen($path, 'x');
+
+        if ($out === false) {
+            throw $failed('the file cannot be created');
+        }
+
+        @chmod($path, 0600);
+
+        try {
+            $result = $promos->generate((int) $promotion->id, $count, $out, $actor);
+        } catch (\Throwable $e) {
+            fclose($out);
+            @unlink($path);
+
+            throw $failed((new \ReflectionClass($e))->getShortName());
+        }
+
+        fclose($out);
+
+        return ['count' => $result['count'], 'batch' => $result['batch'], 'file' => $relative];
+    }
+
+    private function money(string $field, string $amount, string $currency): int
+    {
+        if ($currency === '') {
+            throw AdminFailure::invalid('currency', 'Amounts need currency, such as EUR.');
+        }
+
+        try {
+            return Money::fromDecimalString($amount, $currency)->amount_minor;
+        } catch (\Throwable) {
+            throw AdminFailure::invalid($field, "{$field} is an amount in {$currency}, such as 5.00.");
+        }
+    }
+
+    private function limit(array $a, string $key): ?int
+    {
+        $value = $this->int($a, $key, 0, 0, PHP_INT_MAX);
+
+        return $value > 0 ? $value : null;
+    }
+
+    private function date(array $a, string $key): ?Carbon
+    {
+        $value = $this->text($a, $key, 40);
+
+        if ($value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value);
+        } catch (\Throwable) {
+            throw AdminFailure::invalid($key, "{$key} is a date and time, such as 2026-12-10 00:00.");
+        }
+    }
+
+    /** @return list<string> */
+    private function list(array $a, string $key): array
+    {
+        $value = $a[$key] ?? [];
+        $items = is_array($value) ? $value : explode(',', is_scalar($value) ? (string) $value : '');
+
+        return array_values(array_filter(array_map(static fn ($v) => is_scalar($v) ? trim((string) $v) : '', $items), static fn (string $v) => $v !== ''));
+    }
+
+    // ---------------------------------------------------------------- gates and arguments
+
+    private function writeGate(bool $destructive = false): void
+    {
+        $this->gate->check($destructive);
+    }
+
+    private function confirmed(array $a): void
+    {
+        if (!$this->flag($a, 'confirm')) {
+            throw AdminFailure::invalid('confirm', 'This cannot be undone: tell the owner exactly what will happen and call again with confirm=true only after they agreed.');
+        }
+    }
+
+    private function orderSource(array $a): string
+    {
+        $source = $this->text($a, 'source', 32);
+
+        return $source !== '' ? $source : $this->app->make(GiftCardSettings::class)->orderSource;
+    }
+
+    private function environment(array $a): ?string
+    {
+        $environment = $this->text($a, 'environment', 8);
+
+        if ($environment !== '' && !in_array($environment, [CodeRepository::LIVE, CodeRepository::TEST], true)) {
+            throw AdminFailure::invalid('environment', 'The environment is live or test.');
+        }
+
+        return $environment === '' ? null : $environment;
+    }
+
+    /** The owner's words for the journal, with anything shaped like a code masked. */
+    private function reason(array $a): string
+    {
+        $reason = $this->text($a, 'reason', 500);
+
+        if ($reason === '') {
+            throw AdminFailure::invalid('reason', 'A reason is required: say why, in the owner\'s words; it is kept in the journal.');
+        }
+
+        return mb_substr(self::redact($reason), 0, 191);
+    }
+
+    /** @return array{0: int, 1: int} page and limit */
+    private function paging(array $a): array
+    {
+        return [$this->int($a, 'page', 1, 1, 100000), $this->int($a, 'limit', 20, 1, self::PAGE_LIMIT)];
+    }
+
+    private function int(array $a, string $key, int $default, int $min, int $max): int
+    {
+        $value = $a[$key] ?? null;
+
+        if ($value === null || $value === '') {
+            return $default;
+        }
+
+        if (!is_numeric($value)) {
+            throw AdminFailure::invalid($key, "{$key} is a number.");
+        }
+
+        return max($min, min($max, (int) $value));
+    }
+
+    private function text(array $a, string $key, int $max): string
+    {
+        $value = $a[$key] ?? '';
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        if (strlen($value) > $max) {
+            throw AdminFailure::invalid($key, "{$key} is at most {$max} bytes.");
+        }
+
+        return $value;
+    }
+
+    private function required(array $a, string $key, int $max): string
+    {
+        $value = $this->text($a, $key, $max);
+
+        if ($value === '') {
+            throw AdminFailure::invalid($key, "{$key} is required.");
+        }
+
+        return $value;
+    }
+
+    private function flag(array $a, string $key): bool
+    {
+        return filter_var($a[$key] ?? false, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private static function time(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        try {
+            return ($value instanceof Carbon ? $value->copy() : Carbon::parse((string) $value))->utc()->format('Y-m-d\TH:i:s.v\Z');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+}

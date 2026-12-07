@@ -13,7 +13,7 @@ final class GiftCardRepository
     private const COLUMNS = [
         'c.id', 'c.uuid', 'c.issuer', 'c.environment', 'c.status', 'c.code_cipher', 'c.code_last4', 'c.expires_at', 'c.created_at',
         'g.amount_minor', 'g.currency', 'g.balance_minor', 'g.order_source', 'g.order_local_id', 'g.line_key', 'g.unit_index',
-        'g.customer_id', 'g.mailed_at',
+        'g.customer_id', 'g.mailed_at', 'g.held_minor',
     ];
 
     /** @return list<object> */
@@ -23,6 +23,19 @@ final class GiftCardRepository
             ->where('g.order_source', $source)->where('g.order_local_id', $localId)
             ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
             ->get()->all();
+    }
+
+    /** @return list<object> cards whose code ends with these 4 characters, at most `limit` */
+    public function forLast4(string $last4, ?string $environment, int $limit): array
+    {
+        return $this->query()->where('c.code_last4', strtoupper($last4))
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
+            ->limit($limit)->get()->all();
+    }
+
+    public function byUuid(string $uuid): ?object
+    {
+        return $this->query()->where('c.uuid', $uuid)->first();
     }
 
     /** @return list<object> */

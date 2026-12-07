@@ -1,0 +1,35 @@
+<?php
+
+namespace Elcreator\aVoucher\Mcp\Tools;
+
+use Elcreator\aVoucher\Admin\Operations;
+use Elcreator\aVoucher\Mcp\AvoucherTool;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+
+#[Name('avoucher.giftcards')]
+#[Description('Read-only. Gift cards of an order, or the cards whose code ends with given last 4 characters (at most 20): card id, masked code (****-WP4C), order, environment, status, nominal and balance in minor units, expiry, whether it was emailed, and its journal. Never the full code; never send a full code as an argument.')]
+#[IsReadOnly]
+class GiftCardsTool extends AvoucherTool
+{
+    protected function run(Operations $operations, array $args): array
+    {
+        return $operations->giftcards($args);
+    }
+
+    /**
+     * @return array<string, \Illuminate\Contracts\JsonSchema\JsonSchema>
+     */
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'order' => $schema->string()->description('Order id in the shop, such as 1001'),
+            'source' => $schema->string()->description('Order source (default: the configured one, scommerce)'),
+            'last4' => $schema->string()->description('Exactly the last 4 characters of the code, such as WP4C'),
+            'environment' => $schema->string()->description('live or test'),
+            'journal' => $schema->boolean()->description('Include each card\'s journal (default true)'),
+        ];
+    }
+}

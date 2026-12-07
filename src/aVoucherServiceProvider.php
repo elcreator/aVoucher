@@ -66,7 +66,7 @@ class aVoucherServiceProvider extends ServiceProvider
 {
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
-    public const VERSION = '0.4.0';
+    public const VERSION = '0.5.0';
 
     /** aFina Finance internal payment source of card payments: PaymentCaptured `provider` and `method_code`. */
     public const PAYMENT_SOURCE = 'giftcard';
@@ -274,6 +274,27 @@ class aVoucherServiceProvider extends ServiceProvider
         if (self::promoSupported()) {
             PromoBridge::register($this->app);
         }
+
+        $this->registerMcpTools();
+    }
+
+    /**
+     * Offers aVoucher to AI agents when eMCP (evolution-cms/emcp) is installed, on aFina's shared
+     * admin and MCP layer (K23+). A soft dependency: the tool classes extend Laravel MCP's Tool,
+     * which exists only alongside eMCP, so without it nothing under Mcp is loaded.
+     */
+    private function registerMcpTools(): void
+    {
+        $registry = 'EvolutionCMS\eMCP\Services\ToolRegistry';
+
+        if (!(bool) $this->app['config']->get('cms.settings.' . self::NAME . '.mcp.enabled', true)
+            || !interface_exists('EvolutionCMS\eMCP\Contracts\ToolProvider') || !class_exists($registry)
+            || !class_exists('Elcreator\aFina\Mcp\CompatWriteGate')) {
+            return;
+        }
+
+        \Elcreator\aFina\Mcp\Compat::ensure();
+        $this->app->make($registry)->register(new Mcp\ToolProvider());
     }
 
     /**
