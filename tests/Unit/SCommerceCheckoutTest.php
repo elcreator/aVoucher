@@ -4,6 +4,16 @@ require_once __DIR__ . '/../Support/FakeModels.php';
 require_once __DIR__ . '/../Support/SCommerceStubs.php';
 
 use AvoucherTests\Fake\FakeOrder;
+use Elcreator\aFina\Events\EventPublisher;
+use Elcreator\aFina\Events\IntegrationEvent;
+use Elcreator\aFina\Finance\Data\ExecutionContext;
+use Elcreator\aFina\Finance\Events\PaymentCaptured;
+use Elcreator\aFina\Outbox\EventStore;
+use Elcreator\aFina\SCommerce\OrderIngest;
+use Elcreator\aFina\SCommerce\OrderMapper;
+use Elcreator\aFina\SCommerce\Payments\LedgerSubscriber;
+use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
+use Elcreator\aFina\SCommerce\SCommerceAdapter;
 use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
@@ -11,6 +21,7 @@ use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
 use Elcreator\aVoucher\SCommerce\GiftCardPaymentMethod;
 use Elcreator\aVoucher\SCommerce\OrderRefunds;
 use Elcreator\aVoucher\SCommerce\PaymentMethodInstaller;
+use Illuminate\Container\Container;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Support\Facades\DB;
@@ -112,12 +123,13 @@ it('pays an order in full from a gift card, without a gateway', function () {
         ->and($result['giftcard'])->toBe(['redemptions' => [$hold->uuid], 'cards' => ['****-' . $hold->last4], 'paid' => '40.00', 'outstanding' => '0.00', 'currency' => 'EUR'])
         ->and($result)->not->toHaveKey('redirectTo')
         ->and($ledger)->toHaveCount(1)
-        ->and($ledger[0]->provider)->toBe('giftcard')
+        ->and($ledger[0]->provider)->toBe('giftcard-live')
         ->and($ledger[0]->provider_ref)->toBe($hold->uuid)
         ->and($ledger[0]->kind)->toBe('final')
         ->and($ledger[0]->status)->toBe('captured')
         ->and($ledger[0]->amount)->toEqual('40.00')
-        ->and(json_decode($ledger[0]->metadata, true))->toBe(['environment' => 'live', 'card' => '****-' . $hold->last4, 'issuer' => 'shop', 'source' => 'avoucher'])
+        ->and(json_decode($ledger[0]->metadata, true))->toBe(['environment' => 'live', 'card' => '****-' . $hold->last4, 'issuer' => 'shop', 'source' => 'avoucher',
+            'afina_payment_id' => DB::table('afina_payments')->value('uuid'), 'afina_fact_id' => DB::table('afina_transactions')->value('fact_id'), 'method_code' => 'giftcard'])
         ->and($order->fresh()->payment_status)->toBe(3)
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000)
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
@@ -353,7 +365,7 @@ it('credits the card back with a refund row when the order is cancelled, once', 
         ->and($ledger[1]->kind)->toBe('refund')
         ->and($ledger[1]->status)->toBe('refunded')
         ->and($ledger[1]->amount)->toEqual('40.00')
-        ->and($ledger[1]->provider)->toBe('giftcard')
+        ->and($ledger[1]->provider)->toBe('giftcard-live')
         ->and($ledger[1]->parent_provider_ref)->toBe($hold->uuid)
         ->and($ledger[1]->provider_ref)->toBe(DB::table('avoucher_credits')->value('uuid'))
         ->and($order->fresh()->payment_status)->toBe(6)
@@ -412,6 +424,220 @@ it('registers once per container and listens for cancelled orders', function () 
     expect(app(GiftCardCheckout::class))->toBe($before)
         ->and($this->app->make('events')->hasListeners('sCommerce.OrderCancelled'))->toBeTrue()
         ->and($this->app->bound(GiftCardRedeemer::CART_CURRENCY))->toBeTrue()
-        ->and(GiftCardCheckout::provider('live'))->toBe('giftcard')
+        // The keys aFina's ledger consumer writes (SCommerceLedger::provider), so it adds no second row.
+        ->and(GiftCardCheckout::provider('live'))->toBe('giftcard-live')
         ->and(GiftCardCheckout::provider('test'))->toBe('giftcard-test');
+});
+
+/** Finance rows of the order's payments and their events, by table. */
+function avoucherFinanceCounts(): array
+{
+    return array_map(static fn (string $table) => DB::table($table)->count(), [
+        'payments' => 'afina_payments', 'transactions' => 'afina_transactions', 'events' => 'afina_events', 'deliveries' => 'afina_deliveries']);
+}
+
+/** The real aFina sCommerce adapter over the test orders, as the order source of the issuing consumers. */
+function avoucherAdapter(): SCommerceAdapter
+{
+    $adapter = new SCommerceAdapter(FakeOrder::class, new OrderMapper(), new OrderIngest(app(EventPublisher::class)));
+    Container::getInstance()->instance(SCommerceAdapter::class, $adapter);
+
+    return $adapter;
+}
+
+/** An order selling one 25 EUR gift card, plus a shipped mug when `mugMinor` is positive. */
+function avoucherGiftOrder(int $mugMinor = 0): FakeOrder
+{
+    $order = avoucherScOrder(2500 + $mugMinor);
+    $order->products = array_values(array_filter([
+        ['product_id' => 10, 'sku' => 'GIFT-25', 'quantity' => 1, 'price' => 25, 'sumAsFloat' => 25, 'requires_shipping' => false, 'tracks_inventory' => false],
+        $mugMinor > 0 ? ['product_id' => 11, 'sku' => 'MUG-1', 'quantity' => 1, 'price' => $mugMinor / 100, 'sumAsFloat' => $mugMinor / 100, 'requires_shipping' => true] : null,
+    ]));
+    $order->user_info = ['email' => 'buyer@example.test'];
+    $order->save();
+
+    return $order->fresh();
+}
+
+/** The stored PaymentCaptured events, oldest first. */
+function avoucherStoredCaptures(): array
+{
+    return array_values(array_filter(array_map(static fn ($record) => $record->event, (new EventStore())->after(0)),
+        static fn ($event) => $event->event_type === 'PaymentCaptured'));
+}
+
+/** A gateway capture of the rest of an order, as Finance publishes it for an aFina payment method. */
+function avoucherGatewayCapture(FakeOrder $order, int $minor): IntegrationEvent
+{
+    $payment = (object) ['uuid' => '0192a4f0-7c1e-7d3a-9b1e-4f5c2a1d4e01', 'order_local_id' => (string) $order->getKey(), 'commerce_source' => 'scommerce',
+        'connection_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e99', 'provider' => 'mock', 'account_key' => 'acct_demo', 'ledger_kind' => 'final'];
+    $transaction = (object) ['fact_id' => '0192a4f0-7c1e-7d3a-9b1e-4f5c2a1d4e02', 'uuid' => '0192a4f0-7c1e-7d3a-9b1e-4f5c2a1d4e03',
+        'provider_fact_id' => 'pi_rest', 'amount_minor' => $minor, 'currency' => 'EUR', 'method_code' => 'card'];
+    $context = new ExecutionContext('live', $payment->connection_id, 'acct_demo', '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e02', null);
+
+    return PaymentCaptured::event($payment, $transaction, $context, IntegrationEvent::newId(), '2026-12-07T10:05:00.000Z', '2026-12-07T10:05:00.100Z');
+}
+
+/** aFina's sCommerce ledger consumer (K18) handling an event the way `afina:deliver` gives it. */
+function avoucherLedgerConsumer(IntegrationEvent $event): Elcreator\aFina\Delivery\DeliveryOutcome
+{
+    LedgerSubscriber::installPolicy(app('config'));
+    $consumer = new LedgerSubscriber(avoucherAdapter(), new SCommerceLedger());
+
+    return $consumer->handle(avoucherView(Container::getInstance(), $event, LedgerSubscriber::ID));
+}
+
+it('records a card payment as one Finance capture whose PaymentCaptured issues the cards bought', function () {
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherGiftOrder();
+    avoucherAdapter();
+
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    $events = avoucherStoredCaptures();
+    $payment = DB::table('afina_payments')->first();
+    $p = $events[0]->payload;
+
+    expect($events)->toHaveCount(1)
+        ->and(avoucherFinanceCounts())->toMatchArray(['payments' => 1, 'transactions' => 1, 'events' => 1])
+        ->and($payment->provider)->toBe('giftcard')
+        ->and($payment->remote_payment_id)->toBe($hold->uuid)
+        ->and($payment->connection_id)->toBe('')
+        ->and($p['provider'])->toBe('giftcard')
+        ->and($p['provider_ref'])->toBe($hold->uuid)
+        ->and($p['method_code'])->toBe('giftcard')
+        ->and($p['ledger_kind'])->toBe('final')
+        ->and($p['environment'])->toBe('live')
+        ->and($p['amount_minor'])->toBe(2500)
+        ->and($p['allocations'])->toHaveCount(1)
+        ->and($p['allocations'][0])->toMatchArray(['commerce_source' => 'scommerce', 'order_local_id' => (string) $order->getKey(), 'amount_minor' => 2500])
+        // Fanned out to the live issuing consumer in the same transaction.
+        ->and(DB::table('afina_deliveries')->where('consumer_id', AVOUCHER_LIVE)->count())->toBe(1)
+        // Never the code in the fact, its event or its delivery.
+        ->and(avoucherDatabaseDump())->not->toContain($card['code']);
+
+    $outcome = avoucherDeliver($this->app, $events[0]);
+
+    expect($outcome->receipt)->toBe(['issued' => 1, 'existing' => 0, 'mailed' => 1])
+        ->and(DB::table('avoucher_gift_cards')->where('order_local_id', (string) $order->getKey())->pluck('amount_minor')->all())->toBe([2500]);
+});
+
+it('leaves one ledger row per card debit: the K18 ledger consumer finds the row and adds none', function () {
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherScOrder(4000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+
+    $outcome = avoucherLedgerConsumer(avoucherStoredCaptures()[0]);
+    $ledger = avoucherLedger($order);
+
+    expect($outcome->kind)->toBe('succeeded')
+        ->and($outcome->receipt)->toBe(['ledger' => [['order' => (string) $order->getKey(), 'created' => false]]])
+        ->and($ledger)->toHaveCount(1)
+        ->and($ledger[0]->provider)->toBe('giftcard-live')
+        ->and($ledger[0]->provider_ref)->toBe($hold->uuid)
+        ->and((new PaymentFlow())->summary($order->fresh())->capturedMinor)->toBe(4000)
+        ->and($order->fresh()->payment_status)->toBe(3);
+});
+
+it('rolls back the debit, the Finance capture and its event together when the ledger refuses', function () {
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherScOrder(4000);
+    PaymentFlow::$failIn = 1;
+
+    $failed = avoucherMethod()->processPayment(avoucherCheckoutData($order));
+
+    expect($failed['error_code'])->toBe(GiftCardCheckout::FAILED)
+        ->and(avoucherFinanceCounts())->toBe(['payments' => 0, 'transactions' => 0, 'events' => 0, 'deliveries' => 0])
+        ->and(avoucherLedger($order))->toBe([])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(DB::table('avoucher_redemptions')->where('uuid', $hold->uuid)->value('status'))->toBe('held');
+
+    $_SESSION['aVoucher']['giftcards'] = [$hold->uuid];
+    avoucherMethod()->processPayment(['order' => $order->identifier]);
+
+    expect(avoucherFinanceCounts())->toMatchArray(['payments' => 1, 'transactions' => 1, 'events' => 1])
+        ->and(avoucherLedger($order))->toHaveCount(1);
+});
+
+it('writes no ledger row and debits nothing when Finance refuses the capture', function () {
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherScOrder(4000);
+    // A registry without the giftcard source: InternalPayments refuses the capture.
+    $this->app->instance(Elcreator\aFina\Finance\ProviderRegistry::class, new Elcreator\aFina\Finance\ProviderRegistry());
+    $this->app->forgetInstance(Elcreator\aFina\Finance\Internal\InternalPayments::class);
+    $this->app->forgetInstance(GiftCardCheckout::class);
+
+    $failed = avoucherMethod()->processPayment(avoucherCheckoutData($order));
+
+    expect($failed['error_code'])->toBe(GiftCardCheckout::FAILED)
+        ->and(avoucherFinanceCounts())->toBe(['payments' => 0, 'transactions' => 0, 'events' => 0, 'deliveries' => 0])
+        ->and(avoucherLedger($order))->toBe([])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(DB::table('avoucher_redemptions')->where('uuid', $hold->uuid)->value('status'))->toBe('held');
+});
+
+it('issues the cards of a partly card-paid order only once the rest is paid, whichever consumer runs first', function () {
+    $card = avoucherCard(2500);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherGiftOrder(1500);
+    $adapter = avoucherAdapter();
+
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    $cardPaid = avoucherDeliver($this->app, avoucherStoredCaptures()[0]);
+
+    // The snapshot comes from the order row, whose status the ledger projected: partly paid.
+    expect($adapter->get((string) $order->getKey())->paymentStatus)->toBe(2)
+        ->and($cardPaid->receipt)->toBe(['skipped' => 'awaiting_full_payment'])
+        ->and(DB::table('avoucher_gift_cards')->where('order_local_id', (string) $order->getKey())->count())->toBe(0);
+
+    // The gateway pays the rest; aVoucher sees the capture before the ledger consumer recorded it.
+    $rest = avoucherGatewayCapture($order, 1500);
+    $early = avoucherDeliver($this->app, $rest);
+    avoucherLedgerConsumer($rest);
+    $paid = $adapter->get((string) $order->getKey());
+    // sCommerce reports the new payment status; aFina's OrderIngest publishes OrderUpdated.
+    $updated = avoucherDeliver($this->app, avoucherIngested($paid));
+    $again = avoucherDeliver($this->app, $rest);
+
+    expect($early->receipt)->toBe(['skipped' => 'awaiting_full_payment'])
+        ->and($paid->paymentStatus)->toBe(3)
+        ->and($updated->receipt)->toBe(['issued' => 1, 'existing' => 0, 'mailed' => 1])
+        ->and($again->receipt)->toBe(['issued' => 0, 'existing' => 1, 'mailed' => 0])
+        ->and(DB::table('avoucher_gift_cards')->where('order_local_id', (string) $order->getKey())->pluck('amount_minor')->all())->toBe([2500]);
+});
+
+it('issues on the top-up capture when the ledger consumer recorded it first', function () {
+    $card = avoucherCard(2500);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherGiftOrder(1500);
+    avoucherAdapter();
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+
+    $rest = avoucherGatewayCapture($order, 1500);
+    avoucherLedgerConsumer($rest);
+
+    expect(avoucherDeliver($this->app, $rest)->receipt)->toBe(['issued' => 1, 'existing' => 0, 'mailed' => 1]);
+});
+
+it('refunds a payment recorded before 0.4.0 under the legacy giftcard key', function () {
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherScOrder(4000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    // As V02 wrote live payments.
+    DB::table('s_order_payments')->where('provider_ref', $hold->uuid)->update(['provider' => 'giftcard']);
+
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+    $ledger = avoucherLedger($order);
+
+    expect($ledger)->toHaveCount(2)
+        ->and($ledger[1]->provider)->toBe('giftcard')
+        ->and($ledger[1]->parent_provider_ref)->toBe($hold->uuid)
+        ->and($order->fresh()->payment_status)->toBe(6)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(GiftCardCheckout::paymentProvider($hold->uuid, 'live'))->toBe('giftcard')
+        ->and(GiftCardCheckout::paymentProvider('0192a4f0-7c1e-7d3a-9b1e-000000000000', 'live'))->toBe('giftcard-live');
 });

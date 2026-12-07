@@ -277,3 +277,56 @@ it('keeps the key when the first issue rolls back, so later codes stay readable'
 
     expect($fresh->hash(avoucherCodesOf()[0]))->toBe(DB::table('avoucher_codes')->value('code_hash'));
 });
+
+it('waits for full payment: a capture of a partly paid order issues nothing until the order is paid', function () {
+    $shop = avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')], paymentStatus: 2));
+
+    $partial = avoucherDeliver($this->app, avoucherCapture());
+    $shop->orders['1001'] = avoucherOrder([avoucherLine('GIFT-25')]);
+    $final = avoucherDeliver($this->app, avoucherCapture());
+
+    expect($partial->kind)->toBe('succeeded')
+        ->and($partial->receipt)->toBe(['skipped' => 'awaiting_full_payment'])
+        ->and($final->receipt)->toBe(['issued' => 1, 'existing' => 0, 'mailed' => 1]);
+});
+
+it('issues when the order event reports the order paid, and only then', function () {
+    $partly = avoucherOrder([avoucherLine('GIFT-25')], paymentStatus: 2);
+    $shop = avoucherShop($this->app, $partly);
+
+    $notPaid = avoucherDeliver($this->app, avoucherIngested($partly, true));
+    $loads = $shop->loads;
+    $shop->orders['1001'] = avoucherOrder([avoucherLine('GIFT-25')]);
+    $paid = avoucherDeliver($this->app, avoucherIngested($shop->orders['1001']));
+    $again = avoucherDeliver($this->app, avoucherIngested($shop->orders['1001']));
+
+    expect($notPaid->receipt)->toBe(['skipped' => 'not_paid'])
+        // The reported status decides without reading the shop.
+        ->and($loads)->toBe(0)
+        ->and($paid->receipt)->toBe(['issued' => 1, 'existing' => 0, 'mailed' => 1])
+        ->and($again->receipt)->toBe(['issued' => 0, 'existing' => 1, 'mailed' => 0]);
+});
+
+it('trusts the shop over a stale order event and reads the paid statuses from config', function () {
+    $stale = avoucherOrder([avoucherLine('GIFT-25')]);
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')], paymentStatus: 2));
+    $outcome = avoucherDeliver($this->app, avoucherIngested($stale));
+
+    $custom = avoucherBoot(['gift_cards.paid_statuses' => [7]]);
+    avoucherShop($custom, avoucherOrder([avoucherLine('GIFT-25')], paymentStatus: 7));
+
+    expect($outcome->receipt)->toBe(['skipped' => 'awaiting_full_payment'])
+        ->and(avoucherDeliver($custom, avoucherCapture())->receipt['issued'])->toBe(1);
+});
+
+it('skips order events of another source or environment', function () {
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')]));
+    $order = avoucherOrder([avoucherLine('GIFT-25')]);
+    $foreign = new Elcreator\aFina\Events\IntegrationEvent(Elcreator\aFina\Events\IntegrationEvent::newId(), 'OrderUpdated', 1, 'othershop', 'order', '1001', null,
+        '2026-12-07T10:06:00.000Z', '2026-12-07T10:06:00.000Z', Elcreator\aFina\Events\IntegrationEvent::newId(), null, ['source' => 'othershop'] + $order->toArray());
+    $test = avoucherIngested(avoucherOrder([avoucherLine('GIFT-25')], environment: 'test'));
+
+    expect(avoucherDeliver($this->app, $foreign)->receipt)->toBe(['skipped' => 'other_source'])
+        ->and(avoucherSubscriber($this->app)->handle(avoucherView($this->app, $test))->receipt)->toBe(['skipped' => 'other_environment'])
+        ->and(DB::table('avoucher_gift_cards')->count())->toBe(0);
+});

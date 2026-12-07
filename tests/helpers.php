@@ -4,13 +4,17 @@ use Elcreator\aFina\Commerce\NotFoundException;
 use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Commerce\OrderProviderInterface;
 use Elcreator\aFina\Commerce\OrderSnapshot;
+use Elcreator\aFina\Events\EventPublisher;
 use Elcreator\aFina\Events\EventRecord;
 use Elcreator\aFina\Events\IntegrationEvent;
 use Elcreator\aFina\Events\Money;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\Data\ExecutionContext;
 use Elcreator\aFina\Finance\Events\PaymentCaptured;
+use Elcreator\aFina\Finance\Internal\InternalPayments;
+use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Minimisation\Minimiser;
+use Elcreator\aFina\Outbox\OutboxPublisher;
 use Elcreator\aFina\Security\Crypt;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Delivery\MailerInterface;
@@ -106,6 +110,10 @@ function avoucherBoot(array $config = [], bool $register = true): Container
     $container->singleton(Crypt::class, static fn () => new Crypt(Crypt::generateKey()));
     $container->singleton(SubscriptionRegistry::class);
     $container->instance(MailerInterface::class, new AvoucherFakeMailer());
+    // aFina Finance as FinanceServiceProvider binds it, with the outbox on the test database.
+    $container->singleton(ProviderRegistry::class);
+    $container->singleton(EventPublisher::class, static fn ($app) => new OutboxPublisher($app->make(SubscriptionRegistry::class), 'local'));
+    $container->singleton(InternalPayments::class);
 
     if ($register) {
         (new aVoucherServiceProvider($container))->register();
@@ -189,13 +197,23 @@ function avoucherLine(string $sku, string $quantity = '1', int $unitMinor = 2500
         $unit->multiply(max(1, (int) $quantity)), $requiresShipping, !$requiresShipping);
 }
 
-/** @param list<OrderLine> $lines */
-function avoucherOrder(array $lines, string $id = '1001', string $environment = 'live', array $contact = ['email' => 'buyer@example.test'], ?string $customerId = null, string $currency = 'EUR'): OrderSnapshot
+/**
+ * @param list<OrderLine> $lines
+ * @param int $paymentStatus the shop's code; sCommerce 3 is paid, 2 partly paid
+ */
+function avoucherOrder(array $lines, string $id = '1001', string $environment = 'live', array $contact = ['email' => 'buyer@example.test'], ?string $customerId = null, string $currency = 'EUR', int $paymentStatus = 3): OrderSnapshot
 {
     $total = array_reduce($lines, static fn (int $sum, OrderLine $l) => $sum + ($l->unitPrice->currency === $currency ? $l->lineTotal->amount_minor : 0), 0);
 
     return new OrderSnapshot('scommerce', $id, null, 1, $environment, $customerId, $customerId === null ? 'guest_demo' : null, $contact, [],
-        1, 1, '2026-12-07T10:00:00.000Z', '2026-12-07T10:00:00.000Z', $currency, new Money($total, $currency), $lines, false);
+        1, $paymentStatus, '2026-12-07T10:00:00.000Z', '2026-12-07T10:00:00.000Z', $currency, new Money($total, $currency), $lines, false);
+}
+
+/** The order event aFina's OrderIngest publishes for a snapshot (OrderCreated or OrderUpdated). */
+function avoucherIngested(OrderSnapshot $order, bool $created = false): IntegrationEvent
+{
+    return new IntegrationEvent(IntegrationEvent::newId(), $created ? 'OrderCreated' : 'OrderUpdated', 1, 'scommerce', 'order', $order->localId, null,
+        '2026-12-07T10:06:00.000Z', '2026-12-07T10:06:00.000Z', IntegrationEvent::newId(), null, $order->toArray());
 }
 
 function avoucherCapture(string $orderId = '1001', string $environment = 'live', string $kind = 'final'): IntegrationEvent

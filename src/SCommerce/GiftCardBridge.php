@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Elcreator\aFina\Finance\Internal\InternalPayments;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
@@ -22,10 +23,19 @@ final class GiftCardBridge
     public const FACADE = 'Seiger\sCommerce\sCommerce';
     public const CANCELLED = 'sCommerce.OrderCancelled';
 
-    /** Idempotent per container. */
+    /**
+     * Idempotent per container. Needs aFina Finance (InternalPayments bound): without it a card
+     * payment could not become a Finance fact, so the method is not wired at all.
+     */
     public static function register(Container $app, string $orderModel = self::ORDER_MODEL): void
     {
         if ($app->bound(GiftCardCheckout::class)) {
+            return;
+        }
+
+        if (!$app->bound(InternalPayments::class)) {
+            self::logger($app)->warning('aVoucher did not wire the gift card payment: aFina Finance (InternalPayments) is not registered.');
+
             return;
         }
 
@@ -35,6 +45,7 @@ final class GiftCardBridge
             $app->make(GiftCardBalance::class),
             $app->make(RedeemSettings::class),
             self::logger($app),
+            $app->make(InternalPayments::class),
         ));
         $app->singleton(OrderRefunds::class, static fn ($app) => new OrderRefunds($orderModel, $app->make(GiftCardRefunds::class), $app->make(RedeemSettings::class), self::logger($app)));
         $app->singleton(PaymentMethodInstaller::class);

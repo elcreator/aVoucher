@@ -3,6 +3,7 @@
 /**
  * Boots the aVoucher provider in a fresh process with the sCommerce stubs and a stand-in order
  * model, and prints whether the capability guards wired the gift card and promo bridges (PHP 8.4 only).
+ * Finance is bound as FinanceServiceProvider binds it, unless the argument `no-finance` is given.
  */
 
 namespace {
@@ -31,6 +32,11 @@ namespace Seiger\sCommerce {
 }
 
 namespace {
+    use Elcreator\aFina\Events\EventPublisher;
+    use Elcreator\aFina\Events\SubscriptionRegistry;
+    use Elcreator\aFina\Finance\Internal\InternalPayments;
+    use Elcreator\aFina\Finance\ProviderRegistry;
+    use Elcreator\aFina\Outbox\OutboxPublisher;
     use Elcreator\aVoucher\aVoucherServiceProvider;
     use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
     use Elcreator\aVoucher\SCommerce\PromoCheckout;
@@ -42,6 +48,13 @@ namespace {
     Container::setInstance($app);
     $app->instance('config', new Repository());
     $app->instance('events', new Dispatcher($app));
+    $finance = ($argv[1] ?? '') !== 'no-finance';
+
+    if ($finance) {
+        $app->singleton(ProviderRegistry::class);
+        $app->singleton(EventPublisher::class, static fn ($app) => new OutboxPublisher(new SubscriptionRegistry(), 'local'));
+        $app->singleton(InternalPayments::class);
+    }
 
     $provider = new aVoucherServiceProvider($app);
     $provider->register();
@@ -53,5 +66,6 @@ namespace {
         'listens' => $app->make('events')->hasListeners('sCommerce.OrderCancelled'),
         'promo' => aVoucherServiceProvider::promoSupported() && $app->bound(PromoCheckout::class),
         'promoListens' => $app->make('events')->hasListeners('sCommerce.BeforeOrderCreate') && $app->make('events')->hasListeners('sCommerce.OrderPaymentStatusChanged'),
+        'sources' => $finance ? $app->make(ProviderRegistry::class)->internalSources() : [],
     ]);
 }

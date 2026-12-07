@@ -150,6 +150,11 @@ namespace Seiger\sCommerce\Payment {
             return max(0, $this->totalMinor - $this->netMinor());
         }
 
+        public function overpaidMinor(): int
+        {
+            return max(0, $this->netMinor() - $this->totalMinor);
+        }
+
         public function allocatedMinor(): int
         {
             return $this->capturedMinor + $this->authorizedMinor + $this->pendingMinor;
