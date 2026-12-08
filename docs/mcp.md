@@ -1,0 +1,46 @@
+# AI agents (MCP)
+
+With [eMCP](https://github.com/evolution-cms/evo-mcp) (`evolution-cms/emcp` 0.4) installed, an AI agent can look after
+gift cards and promo codes through `avoucher.*` tools on eMCP's `content` server (`mcp.server`), acting as the manager
+whose token it holds: the identity is `evo()->getLoginUserID('mgr')`, never an argument. Without eMCP nothing of
+`src/Mcp` is loaded; `mcp.enabled = false` (`AVOUCHER_MCP=false`) switches the tools off. The `avoucher` skill in
+`skills/avoucher/` teaches the agent the usual cases ("the customer did not get the code", "start a campaign") and
+what it must not do. The tools build on aFina's shared admin and MCP layer (K23+): its manager identity, error
+results and the write gate that refuses changes on an eMCP too old to gate them. The operations behind the tools
+(`ElcreatorVoucher\Admin\Operations`) take aFina's `Access` and `WriteGate`, so a manager module can reuse them.
+
+**Permissions.** aVoucher has no permission keys of its own, so the tools use aFina's: `afina_view` to read and
+`afina_manage` to change anything. They are checked by eMCP's gate and again inside every tool. Like eMCP's gate, the
+Administrator role (1) passes both without an explicit grant.
+
+**No full code in any answer.** Cards are shown by their last 4 characters (`****-WP4C`). `last4` accepts exactly 4
+characters, and error messages never repeat an argument. Generated single-use promo codes are written to a new file
+under the site's storage directory (`avoucher/promo-codes/`, mode 0600), which the answer names; the codes are never
+returned. Only a public promo code the owner chose is shown, in full whatever its shape. Reasons and promotion names
+are stored with anything shaped like a code (12 or more code characters, grouped by `-`, `_` or spaces or not) masked
+as `[code]`, and journal entries are shown from an allowlist of fields, masked the same way.
+
+**Audit.** Every change needs a `reason`. It is kept in `avoucher_journal` with the actor `mcp:<user id>`
+(`mcp_resend`, `mcp_promo_create`, `promo_disabled`, `voided`). Refusals are eMCP `ToolError` results (`forbidden`,
+`not_found`, `invalid`, `refused`, `avoucher.conflict`, `avoucher.code_taken`, `avoucher.resend_failed`,
+`avoucher.generate_failed`).
+
+| Tool | Kind | Permission | Notes |
+|---|---|---|---|
+| `avoucher.giftcards` | read | `afina_view` | by `order` or `last4` (at most 20); nominal, balance, status, journal |
+| `avoucher.promos` | read | `afina_view` | 50 per page; public codes only |
+| `avoucher.promo.stats` | read | `afina_view` | one promotion or all |
+| `avoucher.giftcard.resend` | write | `afina_manage` | the same codes, to the buyer or recipient only |
+| `avoucher.promo.create` | write | `afina_manage` | optional public `code` (echoed) and `generate` (to a file) |
+| `avoucher.promo.disable` | write | `afina_manage` | |
+| `avoucher.giftcard.void` | destructive | `afina_manage` | unused cards only (balance equals nominal, not held); `confirm=true` |
+
+Write tools need eMCP's write tools enabled and the `mcp:write` scope; the destructive one also the destructive switch
+and `mcp:destructive`. On an eMCP too old to gate writes they are refused.
+
+`avoucher.giftcard.void` follows the rule of `GiftCardVoids`: only a card whose balance still equals its nominal is
+voided. A partly spent card is refused, so the owner settles it by hand. A card held by a checkout in progress is a
+conflict; the check and the void run under the card row lock.
+
+Make sure the storage directory is not served by the web server before generating codes through MCP. Evolution CMS
+keeps it under `core/`, which its `.htaccess` protects on Apache; on nginx, deny `core/` explicitly.

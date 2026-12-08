@@ -21,8 +21,8 @@ use Psr\Log\LoggerInterface;
 /**
  * Promo codes on sCommerce orders.
  *
- * sCommerce has no hook that lowers an order's amount before its taxes are resolved (see the
- * README). This applies the discount in `sCommerce.BeforeOrderCreate`, the last hook before the
+ * sCommerce has no hook that lowers an order's amount before its taxes are resolved (see
+ * docs/promo-codes.md). This applies the discount in `sCommerce.BeforeOrderCreate`, the last hook before the
  * order is saved: it lowers `cost` (so payment requests and schedules use the discounted amount),
  * records the per-line split in `meta.avoucher.promo`, sets `totals.discount_gross`, and takes
  * the tax part of the discount off the tax data a tax listener supplied. A code that no longer
