@@ -54,16 +54,21 @@ php artisan migrate
    [!aVoucherCodes!]
    [!aVoucherCodes? &for=`account`!]
    ```
-3. Let customers pay with a card: add the payment method, put the code field in the checkout template and schedule
-   the release command (for example every 5 minutes):
+3. Let customers pay with a gift card. Add the payment method:
    ```
    php artisan avoucher:giftcards:payment-method
+   ```
+   Put the uncached code field in the cart or checkout template:
+   ```
    [!aVoucherGiftCard!]
+   ```
+   Schedule the release command, for example every 5 minutes:
+   ```
    php artisan avoucher:giftcards:release-holds
    ```
 4. For promo codes, add `[!aVoucherPromo!]` to the cart or checkout and create a promotion:
    ```
-   php artisan avoucher:promo:create "Summer sale" --code=SUMMER10 --percent=10 --ends="2026-09-01"
+   php artisan avoucher:promo:create "Summer sale" --code=SUMMER10 --percent=10
    ```
 
 Buy a gift card product and pay the order. The code appears on the thank-you page and arrives by email, and
