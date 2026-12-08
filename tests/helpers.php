@@ -82,16 +82,13 @@ function avoucherBoot(array $config = [], bool $register = true): Container
 
     $files = glob(AVOUCHER_AFINA_PATH . '/database/migrations/*.php') ?: [];
     sort($files);
-
-    foreach ($files as $file) {
-        (require $file)->up();
-    }
-
     $own = glob(avoucherPath('database/migrations/*.php')) ?: [];
     sort($own);
+    // Each require of a migration declares a new anonymous class that is never freed: load each once.
+    static $migrations = [];
 
-    foreach ($own as $file) {
-        (require $file)->up();
+    foreach ([...$files, ...$own] as $file) {
+        ($migrations[$file] ??= require $file)->up();
     }
 
     $fs = new Filesystem();
