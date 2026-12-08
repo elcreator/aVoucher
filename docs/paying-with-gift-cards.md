@@ -67,7 +67,7 @@ aVoucher registers the internal payment source `giftcard` with aFina Finance
 | order | commerce source `scommerce`, the sCommerce order id |
 
 This writes a captured Finance payment, its journal row and one canonical `PaymentCaptured`. The event has the gateway
-shape, without a connection or provider account. Consumers such as aDolibarr and aSync therefore see a card payment
+shape, without a connection or provider account. Consumers such as aDolibarr therefore see a card payment
 like any other payment. In aDolibarr the method code is `giftcard`: the default trigger (`sales_order.export_on =
 payment_captured`) exports the order, and `sales_order.export_on_by_payment_method` can give `giftcard` its own trigger.
 Map the method to a Dolibarr payment mode whose account is the gift card liability, not a bank account (see
@@ -102,7 +102,7 @@ same reference.
 **Rows from before 0.4.0.** Live card payments of 0.2 and 0.3 were written with provider `giftcard` (test payments
 already used `giftcard-test`). They stay as they are: they emitted no `PaymentCaptured`, so no consumer writes a second
 row for them, and the ledger of sCommerce is not migrated. Refunds of such a payment are written under `giftcard`, the
-provider of their parent row. These payments are not in aFina Finance, so a Finance-based export (aDolibarr, aSync) does
+provider of their parent row. These payments are not in aFina Finance, so a Finance-based export (aDolibarr) does
 not know them; book them from the sCommerce ledger.
 
 A hold is never written to the ledger as `pending` or `authorized`. sCommerce counts such rows as allocated money, so an
