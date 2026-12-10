@@ -55,6 +55,7 @@ final class GiftCardRedeemer
     public function apply(#[\SensitiveParameter] string $code, ?string $currency = null): ApplyResult
     {
         if (!$this->enabled()) {
+            $this->releaseWhenDisabled();
             // Same answer as an unknown code; no lookup, so nothing about the code is revealed.
             CodeRejected::fire(CodeRejected::GIFT_CARD, CodeRejected::UNAVAILABLE, $this->session->ip());
 
@@ -137,22 +138,39 @@ final class GiftCardRedeemer
         return $this->balance->release($uuid, GiftCardBalance::RELEASED, $this->sessionHash());
     }
 
+    /**
+     * The one cleanup for the switched-off state: the widget is hidden, so the customer cannot
+     * remove holds; free the balance now. Every disabled early return calls it.
+     *
+     * @return bool true when gift cards are off
+     */
+    public function releaseWhenDisabled(): bool
+    {
+        if ($this->enabled()) {
+            return false;
+        }
+
+        $ids = $this->session->holds();
+
+        foreach ($ids as $uuid) {
+            $this->balance->release($uuid, GiftCardBalance::RELEASED, $this->sessionHash());
+        }
+
+        if ($ids !== []) {
+            $this->session->forget($ids);
+        }
+
+        return true;
+    }
+
     /** @return list<Hold> the session's active holds; ended ones leave the session */
     public function holds(): array
     {
-        $ids = $this->session->holds();
-
-        if (!$this->enabled()) {
-            // The widget is hidden, so the customer cannot remove the holds: free the balance now.
-            foreach ($ids as $uuid) {
-                $this->balance->release($uuid, GiftCardBalance::RELEASED, $this->sessionHash());
-            }
-
-            $this->session->forget($ids);
-
+        if ($this->releaseWhenDisabled()) {
             return [];
         }
 
+        $ids = $this->session->holds();
         $rows = $ids === [] ? [] : $this->balance->activeHolds($ids, $this->sessionHash());
         $active = array_map(static fn (object $row) => (string) $row->uuid, $rows);
 

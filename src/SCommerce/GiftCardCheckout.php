@@ -119,7 +119,7 @@ final class GiftCardCheckout
      */
     public function button(int|string|array $data): ?array
     {
-        if (!$this->redeemer->enabled()) {
+        if ($this->redeemer->releaseWhenDisabled()) {
             return null;
         }
 

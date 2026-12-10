@@ -847,6 +847,16 @@ it('refuses code entry, shows no widget and offers no pay form when the method i
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
 })->with(['setting' => 'setting', 'inactive method row' => 'row']);
 
+it('frees a held card when only the pay form is rendered after the method went off', function (string $how) {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+    avoucherSwitchOff($this->app, $how);
+
+    expect(avoucherMethod()->payButton($order->identifier))->toBe('')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with(['setting' => 'setting', 'inactive method row' => 'row']);
+
 it('refuses to pay and drops the holds of a card entered before the method went off', function (string $how) {
     $card = avoucherCard(5000);
     avoucherRedeemer()->apply($card['code']);

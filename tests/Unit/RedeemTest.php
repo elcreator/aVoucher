@@ -344,3 +344,19 @@ it('releases and forgets the session holds when gift cards are switched off', fu
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
         ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
 });
+
+it('frees the holds on every switched-off path, not only when listing them', function (string $path) {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    expect(avoucherCardRow($card['id'])->held_minor)->toBe(5000);
+
+    $this->app->instance(GiftCardRedeemer::METHOD_ACTIVE, fn (): bool => false);
+
+    match ($path) {
+        'snippet' => expect(app(Elcreator\aVoucher\Storefront\GiftCardSnippet::class)())->toBe(''),
+        'apply' => expect(avoucherRedeemer()->apply('ANY-CODE')->ok())->toBeFalse(),
+    };
+
+    expect(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
+})->with(['snippet', 'apply']);

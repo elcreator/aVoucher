@@ -21,7 +21,7 @@ final class GiftCardSnippet
 
     public function __invoke(array $params = []): string
     {
-        if (!$this->redeemer->enabled()) {
+        if ($this->redeemer->releaseWhenDisabled()) {
             return '';
         }
 
