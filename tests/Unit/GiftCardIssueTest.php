@@ -330,3 +330,16 @@ it('skips order events of another source or environment', function () {
         ->and(avoucherSubscriber($this->app)->handle(avoucherView($this->app, $test))->receipt)->toBe(['skipped' => 'other_environment'])
         ->and(DB::table('avoucher_gift_cards')->count())->toBe(0);
 });
+
+it('issues no new cards when gift cards are switched off', function () {
+    $this->app['config']->set('cms.settings.aVoucher.gift_cards.enabled', false);
+    $this->app->forgetInstance(Elcreator\aVoucher\GiftCards\GiftCardSettings::class);
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25', '2')]));
+
+    $outcome = avoucherDeliver($this->app, avoucherCapture());
+
+    expect($outcome->kind)->toBe('succeeded')
+        ->and($outcome->receipt)->toBe(['skipped' => 'gift_cards_disabled'])
+        ->and(DB::table('avoucher_gift_cards')->count())->toBe(0)
+        ->and(avoucherMailer($this->app)->sent)->toBe([]);
+});

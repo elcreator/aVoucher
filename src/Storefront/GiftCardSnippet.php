@@ -21,6 +21,10 @@ final class GiftCardSnippet
 
     public function __invoke(array $params = []): string
     {
+        if (!$this->redeemer->enabled()) {
+            return '';
+        }
+
         $base = rtrim(($this->siteUrl)(), '/') . '/avoucher/giftcard';
 
         return $this->views->make(self::VIEW, [

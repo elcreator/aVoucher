@@ -119,6 +119,10 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'not_a_trigger']);
         }
 
+        if (!$this->settings->enabled) {
+            return DeliveryOutcome::succeeded(['skipped' => 'gift_cards_disabled']);
+        }
+
         if ($this->settings->skus === []) {
             return DeliveryOutcome::succeeded(['skipped' => 'no_gift_card_skus']);
         }
@@ -156,6 +160,10 @@ final class GiftCardSubscriber implements EventSubscriberInterface
 
         if (!$this->settings->isPaid((int) $payload['payment_status'])) {
             return DeliveryOutcome::succeeded(['skipped' => 'not_paid']);
+        }
+
+        if (!$this->settings->enabled) {
+            return DeliveryOutcome::succeeded(['skipped' => 'gift_cards_disabled']);
         }
 
         if ($this->settings->skus === []) {

@@ -158,6 +158,7 @@ class aVoucherServiceProvider extends ServiceProvider
             $app->make(CheckoutSession::class),
             $app->make(RedeemSettings::class),
             static fn () => $app->make(Keys::class),
+            static fn (): bool => !$app->bound(GiftCardRedeemer::METHOD_ACTIVE) || (bool) $app->make(GiftCardRedeemer::METHOD_ACTIVE)(),
         ));
         $this->app->bind(GiftCardController::class, static fn ($app) => new GiftCardController(
             $app->make(GiftCardRedeemer::class),

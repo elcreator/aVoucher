@@ -66,6 +66,8 @@ php artisan migrate
    ```
    php artisan avoucher:giftcards:release-holds
    ```
+   To switch gift cards off, set `AVOUCHER_GIFT_CARDS=false` (no new cards) and `AVOUCHER_REDEEM=false` (no payment),
+   see [Switching gift cards off](docs/paying-with-gift-cards.md#switching-gift-cards-off).
 4. For promo codes, add `[!aVoucherPromo!]` to the cart or checkout and create a promotion:
    ```
    php artisan avoucher:promo:create "Summer sale" --code=SUMMER10 --percent=10

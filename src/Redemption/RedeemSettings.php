@@ -14,6 +14,7 @@ final readonly class RedeemSettings
         public int $ipMinutes = 60,
         public bool $creditOnCancel = true,
         public string $restUrl = '',
+        public bool $enabled = true,
     ) {
     }
 
@@ -33,6 +34,7 @@ final readonly class RedeemSettings
             max(1, (int) ($ip['minutes'] ?? 60)),
             (bool) ($redeem['credit_on_cancel'] ?? true),
             trim((string) ($redeem['rest_url'] ?? '')),
+            (bool) ($redeem['enabled'] ?? true),
         );
     }
 }
