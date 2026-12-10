@@ -168,14 +168,14 @@ it('resends the same codes to the buyer and records the manager and reason', fun
 
 it('creates a promotion with a public code it echoes and generated codes it never shows', function () {
     $result = avoucherMcpCall(Tools\PromoCreateTool::class, ['name' => 'Winter', 'percent' => '15', 'code' => 'winter15', 'generate' => 3,
-        'max_uses' => 100, 'skus' => ['mug-1'], 'starts' => '2026-12-10 00:00', 'ends' => '2027-01-10 00:00', 'reason' => 'start the winter campaign']);
+        'max_uses' => 100, 'skus' => ['mug-1'], 'starts' => '2099-12-10 00:00', 'ends' => '2100-01-10 00:00', 'reason' => 'start the winter campaign']);
     $data = $result['data'];
     $file = EVO_STORAGE_PATH . '/' . $data['generated']['file'];
     $generated = array_values(array_filter(explode("\n", (string) file_get_contents($file))));
 
     expect($result['ok'])->toBeTrue()
-        ->and($data['promotion'])->toMatchArray(['name' => 'Winter', 'discount' => '15 %', 'max_uses' => 100, 'starts_at' => '2026-12-10T00:00:00.000Z',
-            'ends_at' => '2027-01-10T00:00:00.000Z', 'status' => 'outside window'])
+        ->and($data['promotion'])->toMatchArray(['name' => 'Winter', 'discount' => '15 %', 'max_uses' => 100, 'starts_at' => '2099-12-10T00:00:00.000Z',
+            'ends_at' => '2100-01-10T00:00:00.000Z', 'status' => 'outside window'])
         ->and($data['public_code'])->toBe('WINTER15')
         ->and($data['generated']['count'])->toBe(3)
         ->and($data['generated']['file'])->toStartWith('avoucher/promo-codes/promotion-' . $data['promotion']['id'] . '-')
