@@ -10,6 +10,7 @@ use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Illuminate\Console\Application as Artisan;
 use Illuminate\Contracts\Container\Container;
 use Psr\Log\LoggerInterface;
+use Seiger\sCommerce\Models\sPaymentMethod;
 use Psr\Log\NullLogger;
 
 /**
@@ -53,6 +54,17 @@ final class GiftCardBridge
         // The code field refuses a card in another currency than the cart.
         $facade = self::FACADE;
         $app->instance(GiftCardRedeemer::CART_CURRENCY, static fn (): ?string => class_exists($facade) && method_exists($facade, 'currentCurrency') ? (string) $facade::currentCurrency() : null);
+
+        // An inactive `giftcard` row of `s_payment_methods` switches code entry and holds off like the setting; no row: not switched off.
+        $app->instance(GiftCardRedeemer::METHOD_ACTIVE, static function (): bool {
+            try {
+                $row = sPaymentMethod::query()->where('name', GiftCardCheckout::NAME)->where('identifier', '')->first();
+
+                return $row === null || (bool) $row->active;
+            } catch (\Throwable) {
+                return false;
+            }
+        });
 
         if ($app->bound('events')) {
             $app->make('events')->listen(self::CANCELLED, static function (array $payload = []) use ($app): void {

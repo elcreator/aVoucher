@@ -330,3 +330,38 @@ it('skips order events of another source or environment', function () {
         ->and(avoucherSubscriber($this->app)->handle(avoucherView($this->app, $test))->receipt)->toBe(['skipped' => 'other_environment'])
         ->and(DB::table('avoucher_gift_cards')->count())->toBe(0);
 });
+
+it('issues no new cards when gift cards are switched off', function () {
+    $this->app['config']->set('cms.settings.aVoucher.gift_cards.enabled', false);
+    $this->app->forgetInstance(Elcreator\aVoucher\GiftCards\GiftCardSettings::class);
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25', '2')]));
+
+    $outcome = avoucherDeliver($this->app, avoucherCapture());
+
+    expect($outcome->kind)->toBe('succeeded')
+        ->and($outcome->receipt)->toBe(['skipped' => 'gift_cards_disabled'])
+        ->and(DB::table('avoucher_gift_cards')->count())->toBe(0)
+        ->and(avoucherMailer($this->app)->sent)->toBe([]);
+});
+
+it('still mails cards already issued when gift cards are switched off before the retry (order event too)', function () {
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25', '1')]));
+    avoucherMailer($this->app)->failures = 5;
+    expect(avoucherCaught(fn () => avoucherDeliver($this->app, avoucherCapture())))->toBeInstanceOf(RetryableIntegrationException::class);
+    expect(DB::table('avoucher_gift_cards')->whereNull('mailed_at')->count())->toBe(1);
+
+    avoucherMailer($this->app)->failures = 0;
+    $off = new Elcreator\aVoucher\GiftCards\GiftCardSubscriber(
+        'live',
+        Elcreator\aVoucher\GiftCards\GiftCardSettings::fromConfig(['gift_cards' => ['enabled' => false]]),
+        $this->app->make(Elcreator\aVoucher\Orders\OrderSource::class),
+        fn () => $this->app->make(Elcreator\aVoucher\GiftCards\GiftCardIssuer::class),
+        fn () => $this->app->make(Elcreator\aVoucher\Delivery\GiftCardMailer::class),
+    );
+
+    $outcome = $off->handle(avoucherView($this->app, avoucherCapture()));
+
+    expect($outcome->receipt)->toBe(['issued' => 0, 'existing' => 0, 'mailed' => 1])
+        ->and(avoucherMailer($this->app)->sent)->toHaveCount(1)
+        ->and(DB::table('avoucher_gift_cards')->count())->toBe(1);
+});

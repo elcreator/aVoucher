@@ -151,6 +151,20 @@ checkout context (`meta.integration`), checked when the card is captured. Enteri
 the order's environment is fixed only when it is placed. A mismatch releases the hold and gets the `GIFTCARD_INVALID`
 answer.
 
+## Switching gift cards off
+
+Two independent settings, both on by default:
+
+| Setting | Env | Off means |
+| --- | --- | --- |
+| `gift_cards.enabled` | `AVOUCHER_GIFT_CARDS` | Paid orders issue no new cards. Cards already issued keep working. |
+| `redeem.enabled` | `AVOUCHER_REDEEM` | The gift card is not a payment method: code entry and holds are refused with the usual invalid-code answer, `[!aVoucherGiftCard!]` renders nothing, the pay form is not offered. |
+
+An inactive `giftcard` row in sCommerce `s_payment_methods` (`active = 0`) switches the payment off the same way;
+a missing row does not. To switch gift cards off entirely set `AVOUCHER_GIFT_CARDS=false` and `AVOUCHER_REDEEM=false`.
+Orders already paid by card are not affected: credit-back on cancellation and refunds keep working. Promo codes
+are not affected either.
+
 ## Refunds
 
 Money paid by gift card goes back onto the card, never out as cash:

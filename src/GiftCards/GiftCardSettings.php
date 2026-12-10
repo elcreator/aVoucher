@@ -30,6 +30,7 @@ final readonly class GiftCardSettings
         public array $recipientFields = [],
         public string $orderSource = 'scommerce',
         public array $paidStatuses = [3],
+        public bool $enabled = true,
     ) {
     }
 
@@ -52,6 +53,7 @@ final readonly class GiftCardSettings
             array_filter(array_map('strval', (array) ($cards['recipient_fields'] ?? self::RECIPIENT_FIELDS))),
             trim((string) ($delivery['order_source'] ?? 'scommerce')) ?: 'scommerce',
             array_values(array_map('intval', (array) ($cards['paid_statuses'] ?? [3]))),
+            (bool) ($cards['enabled'] ?? true),
         );
     }
 

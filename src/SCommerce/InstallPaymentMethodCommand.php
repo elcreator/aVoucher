@@ -9,6 +9,7 @@ class InstallPaymentMethodCommand extends Command
 {
     protected $signature = 'avoucher:giftcards:payment-method
         {--inactive : Create the row switched off}
+        {--disable : Switch the existing row off (use together with AVOUCHER_REDEEM=false)}
         {--position= : List position; default after the last method}
         {--title= : English title; default "Gift card"}';
 
@@ -16,6 +17,12 @@ class InstallPaymentMethodCommand extends Command
 
     public function handle(PaymentMethodInstaller $installer): int
     {
+        if ($this->option('disable')) {
+            $this->info($installer->deactivate() ? '[avoucher:giftcards:payment-method] giftcard deactivated.' : '[avoucher:giftcards:payment-method] no giftcard row.');
+
+            return self::SUCCESS;
+        }
+
         $options = ['active' => !$this->option('inactive')];
 
         if ($this->option('position') !== null) {

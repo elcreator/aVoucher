@@ -22,6 +22,8 @@ return [
     ],
 
     'gift_cards' => [
+        // Issue new gift cards. Off: paid orders get none; cards already issued still work (see `redeem.enabled`).
+        'enabled' => (bool) env('AVOUCHER_GIFT_CARDS', true),
         // SKUs (variant or product SKU) that sell a gift card, e.g. `GIFT-25,GIFT-50`. The unit price is the face value.
         'skus' => array_values(array_filter(array_map('trim', explode(',', (string) env('AVOUCHER_GIFT_CARD_SKUS', ''))))),
         // Issue only for lines that need no shipping (sCommerce Virtual or Service type).
@@ -44,6 +46,9 @@ return [
 
     // Paying with a gift card at checkout.
     'redeem' => [
+        // Gift card as a payment method. Off (or the sCommerce method row `giftcard` inactive): no code entry, no holds,
+        // no widget, not offered at checkout. Credit-back of orders already paid by card keeps working.
+        'enabled' => (bool) env('AVOUCHER_REDEEM', true),
         // Minutes a card entered at checkout stays held for that checkout; afterwards the money is free again.
         'hold_minutes' => (int) env('AVOUCHER_HOLD_MINUTES', 30),
         // Cards one checkout may combine.

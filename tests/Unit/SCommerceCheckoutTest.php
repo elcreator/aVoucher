@@ -814,3 +814,99 @@ it('refunds a payment recorded before 0.4.0 under the legacy giftcard key', func
         ->and(GiftCardCheckout::paymentProvider($hold->uuid, 'live'))->toBe('giftcard')
         ->and(GiftCardCheckout::paymentProvider('0192a4f0-7c1e-7d3a-9b1e-000000000000', 'live'))->toBe('giftcard-live');
 });
+
+/** Switches the gift card payment off the way an operator does: the setting or the inactive method row. */
+function avoucherSwitchOff(Container $app, string $how): void
+{
+    if ($how === 'setting') {
+        $app['config']->set('cms.settings.aVoucher.redeem.enabled', false);
+        $app->forgetInstance(Elcreator\aVoucher\Redemption\RedeemSettings::class);
+        $app->forgetInstance(GiftCardRedeemer::class);
+        $app->forgetInstance(GiftCardCheckout::class);
+        $app->forgetInstance(OrderRefunds::class);
+
+        return;
+    }
+
+    $app->make(PaymentMethodInstaller::class)->install(['active' => false]);
+}
+
+it('refuses code entry, shows no widget and offers no pay form when the method is off', function (string $how) {
+    $card = avoucherCard(5000);
+    $order = avoucherScOrder(4000);
+    avoucherSwitchOff($this->app, $how);
+
+    $apply = app(Elcreator\aVoucher\Storefront\GiftCardController::class)->apply(Illuminate\Http\Request::create('https://shop.example.test/avoucher/giftcard', 'POST', ['giftcard_code' => $card['code']], [], [], ['HTTP_ACCEPT' => 'application/json']));
+    $unknown = app(Elcreator\aVoucher\Storefront\GiftCardController::class)->apply(Illuminate\Http\Request::create('https://shop.example.test/avoucher/giftcard', 'POST', ['giftcard_code' => 'ZZZZ-ZZZZ-ZZZZ-ZZZZ'], [], [], ['HTTP_ACCEPT' => 'application/json']));
+
+    expect($apply->getStatusCode())->toBe(422)
+        ->and($apply->getContent())->toBe($unknown->getContent())
+        ->and(DB::table('avoucher_redemptions')->count())->toBe(0)
+        ->and(app(Elcreator\aVoucher\Storefront\GiftCardSnippet::class)())->toBe('')
+        ->and(avoucherMethod()->payButton($order->identifier))->toBe('')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with(['setting' => 'setting', 'inactive method row' => 'row']);
+
+it('reports the method inactive when redemption is off and deactivates the row on request', function () {
+    app(PaymentMethodInstaller::class)->install();
+    expect(avoucherMethod()->isActive())->toBeTrue();
+
+    avoucherSwitchOff($this->app, 'setting');
+    expect(avoucherMethod()->isActive())->toBeFalse();
+
+    expect(app(PaymentMethodInstaller::class)->deactivate())->toBeTrue()
+        ->and((bool) Seiger\sCommerce\Models\sPaymentMethod::query()->where('name', 'giftcard')->value('active'))->toBeFalse();
+});
+
+it('frees a held card when only the pay form is rendered after the method went off', function (string $how) {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+    avoucherSwitchOff($this->app, $how);
+
+    expect(avoucherMethod()->payButton($order->identifier))->toBe('')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with(['setting' => 'setting', 'inactive method row' => 'row']);
+
+it('refuses to pay and drops the holds of a card entered before the method went off', function (string $how) {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+    avoucherSwitchOff($this->app, $how);
+
+    $result = avoucherMethod()->processPayment(avoucherCheckoutData($order, ['giftcard_code' => $card['code']]));
+
+    expect($result['success'])->toBeFalse()
+        ->and(avoucherMethod()->validatePayment([]))->toBeFalse()
+        ->and(avoucherLedger($order))->toHaveCount(0)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+})->with(['setting' => 'setting', 'inactive method row' => 'row']);
+
+it('still credits back a card payment on cancel and on refund while the method is off', function (string $how) {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    $other = avoucherCard(3000);
+    avoucherRedeemer()->apply($other['code']);
+    $second = avoucherScOrder(1000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($second));
+    avoucherSwitchOff($this->app, $how);
+
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+    $credits = app(OrderRefunds::class)->refund($second->fresh(), 400, 'ref-1', 'admin');
+
+    expect(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherLedger($order))->toHaveCount(2)
+        ->and($credits)->toHaveCount(1)
+        ->and(avoucherCardRow($other['id'])->balance_minor)->toBe(2400);
+})->with(['setting' => 'setting', 'inactive method row' => 'row']);
+
+it('keeps the method available when its row is active or missing', function () {
+    $card = avoucherCard(5000);
+    expect(avoucherRedeemer()->enabled())->toBeTrue();
+
+    app(PaymentMethodInstaller::class)->install();
+
+    expect(avoucherRedeemer()->apply($card['code'])->ok())->toBeTrue();
+});
