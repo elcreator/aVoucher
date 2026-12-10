@@ -55,6 +55,13 @@ final class GiftCardBridge
         $facade = self::FACADE;
         $app->instance(GiftCardRedeemer::CART_CURRENCY, static fn (): ?string => class_exists($facade) && method_exists($facade, 'currentCurrency') ? (string) $facade::currentCurrency() : null);
 
+        // sCommerce lists methods from the active rows only: keep the row in step with `redeem.enabled`.
+        try {
+            $app->make(PaymentMethodInstaller::class)->sync($app->make(RedeemSettings::class)->enabled);
+        } catch (\Throwable) {
+            // no table yet (before the migrations): nothing to sync
+        }
+
         // An inactive `giftcard` row of `s_payment_methods` switches code entry and holds off like the setting; no row: not switched off.
         $app->instance(GiftCardRedeemer::METHOD_ACTIVE, static function (): bool {
             try {

@@ -72,6 +72,7 @@ beforeEach(function () {
         $t->integer('position')->default(0);
         $t->text('title')->nullable();
         $t->text('description')->nullable();
+        $t->text('settings')->nullable();
         $t->timestamps();
     });
 
@@ -909,4 +910,58 @@ it('keeps the method available when its row is active or missing', function () {
     app(PaymentMethodInstaller::class)->install();
 
     expect(avoucherRedeemer()->apply($card['code'])->ok())->toBeTrue();
+});
+
+function avoucherRowState(): array
+{
+    $row = DB::table('s_payment_methods')->where('name', 'giftcard')->first();
+
+    return [(bool) $row->active, json_decode((string) $row->settings, true) ?: []];
+}
+
+it('switches the method row off while redemption is off and back on only when it did so', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and($installer->sync(false))->toBeTrue()
+        ->and(avoucherRowState())->toBe([false, ['avoucher_auto_off' => true]])
+        ->and($installer->sync(false))->toBeFalse()
+        ->and($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, []]);
+});
+
+it('leaves a row an admin switched off alone when redemption comes back', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    $installer->deactivate();
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse();
+
+    $installer->install(['active' => false]);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false]);
+    expect($installer->sync(false))->toBeFalse()
+        ->and($installer->sync(true))->toBeFalse();
+});
+
+it('syncs nothing without a row', function () {
+    expect(app(PaymentMethodInstaller::class)->sync(false))->toBeFalse();
+});
+
+it('refuses a pay-link payment with the usual answer once the method is off', function () {
+    $card = avoucherCard(5000);
+    $order = avoucherScOrder(4000);
+    app(PaymentMethodInstaller::class)->install();
+    avoucherSwitchOff($this->app, 'setting');
+    app(PaymentMethodInstaller::class)->sync(false);
+
+    $result = avoucherMethod()->processPayment(['order' => $order->identifier, 'giftcard_code' => $card['code']]);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['message'])->not->toBe('')
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(avoucherMethod()->validatePayment([]))->toBeFalse();
 });

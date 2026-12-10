@@ -161,7 +161,10 @@ Two independent settings, both on by default:
 | `redeem.enabled` | `AVOUCHER_REDEEM` | The gift card is not a payment method: code entry and holds are refused with the usual invalid-code answer, `[!aVoucherGiftCard!]` renders nothing, the pay form is not offered. |
 
 An inactive `giftcard` row in sCommerce `s_payment_methods` (`active = 0`) switches the payment off the same way;
-a missing row does not. To switch gift cards off entirely set `AVOUCHER_GIFT_CARDS=false` and `AVOUCHER_REDEEM=false`.
+a missing row does not. With `redeem.enabled=false` aVoucher switches an active `giftcard` row off itself when the
+shop boots (sCommerce lists methods from active rows only), so the method is gone from checkout lists and pay links, and
+switches it back on when redemption returns, but only if it switched it off. `php artisan avoucher:giftcards:payment-method --disable`
+is an admin's choice and is never undone automatically. To switch gift cards off entirely set `AVOUCHER_GIFT_CARDS=false` and `AVOUCHER_REDEEM=false`.
 Orders already paid by card are not affected: credit-back on cancellation and refunds keep working. Promo codes
 are not affected either.
 

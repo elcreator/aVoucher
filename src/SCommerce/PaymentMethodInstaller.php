@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Illuminate\Support\Facades\DB;
 use Seiger\sCommerce\Models\sPaymentMethod;
 
 /**
@@ -10,6 +11,9 @@ use Seiger\sCommerce\Models\sPaymentMethod;
  */
 final class PaymentMethodInstaller
 {
+    /** Key in the row's `settings`: the row was switched off by sync(), not by an admin. */
+    private const MARK = 'avoucher_auto_off';
+
     /**
      * @param array{active?: bool, position?: int, title?: array<string, string>} $options used only when the row is created
      * @return array{created: bool, id: int, key: string, active: bool}
@@ -47,7 +51,66 @@ final class PaymentMethodInstaller
 
         $row->active = false;
         $row->save();
+        $this->forget(); // an admin's choice: sync() never switches it back on
 
         return true;
+    }
+
+    /**
+     * Keeps the row in step with `redeem.enabled`: sCommerce lists methods from the active rows and
+     * does not ask the method class. Off switches an active row off and remembers that we did;
+     * on switches it back only then. Returns whether the row changed.
+     */
+    public function sync(bool $redeemEnabled): bool
+    {
+        $row = $this->raw();
+
+        if ($row === null) {
+            return false;
+        }
+
+        $settings = self::settings($row->settings ?? null);
+
+        if (!$redeemEnabled && $row->active) {
+            $update = ['active' => false, 'settings' => self::encode($settings + [self::MARK => true])];
+        } elseif ($redeemEnabled && !empty($settings[self::MARK])) {
+            unset($settings[self::MARK]);
+            $update = ['active' => true, 'settings' => self::encode($settings)];
+        } else {
+            return false;
+        }
+
+        DB::table('s_payment_methods')->where('id', $row->id)->update($update);
+
+        return true;
+    }
+
+    private function forget(): void
+    {
+        $row = $this->raw();
+        $settings = $row === null ? [] : self::settings($row->settings ?? null);
+
+        if (isset($settings[self::MARK])) {
+            unset($settings[self::MARK]);
+            DB::table('s_payment_methods')->where('id', $row->id)->update(['settings' => self::encode($settings)]);
+        }
+    }
+
+    private function raw(): ?object
+    {
+        return DB::table('s_payment_methods')->where('name', GiftCardCheckout::NAME)->where('identifier', '')->first();
+    }
+
+    /** @return array<string, mixed> */
+    private static function settings(mixed $raw): array
+    {
+        $settings = is_string($raw) ? json_decode($raw, true) : $raw;
+
+        return is_array($settings) ? $settings : [];
+    }
+
+    private static function encode(array $settings): string
+    {
+        return json_encode($settings === [] ? new \stdClass() : $settings, JSON_THROW_ON_ERROR);
     }
 }

@@ -47,7 +47,7 @@ namespace Seiger\sCommerce\Models {
     class sPaymentMethod extends Model
     {
         protected $table = 's_payment_methods';
-        protected $fillable = ['name', 'class', 'identifier', 'active', 'position', 'title', 'description'];
+        protected $fillable = ['name', 'class', 'identifier', 'active', 'position', 'title', 'description', 'settings'];
 
         public function scopeActive($query)
         {
