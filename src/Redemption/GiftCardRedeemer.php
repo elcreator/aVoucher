@@ -140,11 +140,19 @@ final class GiftCardRedeemer
     /** @return list<Hold> the session's active holds; ended ones leave the session */
     public function holds(): array
     {
+        $ids = $this->session->holds();
+
         if (!$this->enabled()) {
+            // The widget is hidden, so the customer cannot remove the holds: free the balance now.
+            foreach ($ids as $uuid) {
+                $this->balance->release($uuid, GiftCardBalance::RELEASED, $this->sessionHash());
+            }
+
+            $this->session->forget($ids);
+
             return [];
         }
 
-        $ids = $this->session->holds();
         $rows = $ids === [] ? [] : $this->balance->activeHolds($ids, $this->sessionHash());
         $active = array_map(static fn (object $row) => (string) $row->uuid, $rows);
 

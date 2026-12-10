@@ -332,3 +332,15 @@ it('keeps codes out of the journal, the holds and the attempt log', function () 
         ->and($dump)->not->toContain($normalised)
         ->and($dump)->not->toContain(substr($normalised, 0, 8));
 });
+
+it('releases and forgets the session holds when gift cards are switched off', function () {
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    expect(avoucherCardRow($card['id'])->held_minor)->toBe(5000);
+
+    $this->app->instance(GiftCardRedeemer::METHOD_ACTIVE, fn (): bool => false);
+
+    expect(avoucherRedeemer()->holds())->toBe([])
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
+});

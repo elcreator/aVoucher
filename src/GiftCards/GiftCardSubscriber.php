@@ -14,6 +14,7 @@ use Elcreator\aFina\Finance\Events\PaymentCaptured;
 use Elcreator\aVoucher\Delivery\GiftCardMailer;
 use Elcreator\aVoucher\Orders\OrderSource;
 use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Consumer of one environment: issues the gift cards of a fully paid order and emails them.
@@ -119,14 +120,6 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'not_a_trigger']);
         }
 
-        if (!$this->settings->enabled) {
-            return DeliveryOutcome::succeeded(['skipped' => 'gift_cards_disabled']);
-        }
-
-        if ($this->settings->skus === []) {
-            return DeliveryOutcome::succeeded(['skipped' => 'no_gift_card_skus']);
-        }
-
         $orderIds = [];
 
         foreach ((array) ($payload['allocations'] ?? []) as $allocation) {
@@ -137,7 +130,7 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             }
         }
 
-        return $this->issueFor($orderIds, $event->event_id);
+        return $this->issueFor($orderIds, $event->event_id, $this->notIssuing());
     }
 
     /** An order event: issues only when it reports a paid status, after loading the order again. */
@@ -162,27 +155,36 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             return DeliveryOutcome::succeeded(['skipped' => 'not_paid']);
         }
 
-        if (!$this->settings->enabled) {
-            return DeliveryOutcome::succeeded(['skipped' => 'gift_cards_disabled']);
-        }
-
-        if ($this->settings->skus === []) {
-            return DeliveryOutcome::succeeded(['skipped' => 'no_gift_card_skus']);
-        }
-
         $orderId = (string) ($payload['local_id'] ?? $event->source_entity_id);
 
-        return $this->issueFor($orderId === '' ? [] : [$orderId], $event->event_id);
+        return $this->issueFor($orderId === '' ? [] : [$orderId], $event->event_id, $this->notIssuing());
     }
 
-    /** @param list<string> $orderIds */
-    private function issueFor(array $orderIds, string $eventId): DeliveryOutcome
+    /** Why no new card may be issued, or null when issuing is on. */
+    private function notIssuing(): ?string
+    {
+        return match (true) {
+            !$this->settings->enabled => 'gift_cards_disabled',
+            $this->settings->skus === [] => 'no_gift_card_skus',
+            default => null,
+        };
+    }
+
+    /**
+     * @param list<string> $orderIds
+     * @param string|null $skip set when issuing is off: only cards already issued are mailed, so a paid card still reaches the buyer
+     */
+    private function issueFor(array $orderIds, string $eventId, ?string $skip = null): DeliveryOutcome
     {
         $issued = $existing = $mailed = $awaiting = 0;
         $refusals = [];
 
         foreach ($orderIds as $orderId) {
             try {
+                if ($skip !== null && !$this->hasUnmailed($orderId)) {
+                    continue;
+                }
+
                 $order = $this->order($orderId);
 
                 // The shop's ledger decides: a partial payment waits for the capture that completes it.
@@ -191,10 +193,13 @@ final class GiftCardSubscriber implements EventSubscriberInterface
                     continue;
                 }
 
-                $report = $this->issuer()->issue($order, $this->environment, $eventId);
-                $issued += $report->issued;
-                $existing += $report->existing;
-                $refusals = [...$refusals, ...$report->refusals];
+                if ($skip === null) {
+                    $report = $this->issuer()->issue($order, $this->environment, $eventId);
+                    $issued += $report->issued;
+                    $existing += $report->existing;
+                    $refusals = [...$refusals, ...$report->refusals];
+                }
+
                 $mailed += $this->settings->mail ? $this->mailer()->sendPending($order, $this->environment) : 0;
             } catch (IssueFailure $e) {
                 if ($e->retryable) {
@@ -216,6 +221,10 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             );
         }
 
+        if ($skip !== null && $mailed === 0) {
+            return DeliveryOutcome::succeeded(['skipped' => $skip]);
+        }
+
         if ($awaiting > 0 && $awaiting === count($orderIds)) {
             return DeliveryOutcome::succeeded(['skipped' => self::AWAITING]);
         }
@@ -229,6 +238,13 @@ final class GiftCardSubscriber implements EventSubscriberInterface
             'MINIMISATION_POLICY_MISSING: the consumer received the observe-only view without the order link.',
             'aVoucher::global.error_minimisation_policy_missing',
         );
+    }
+
+    private function hasUnmailed(string $orderId): bool
+    {
+        return DB::table('avoucher_gift_cards')
+            ->where(['order_source' => $this->settings->orderSource, 'order_local_id' => $orderId, 'environment' => $this->environment])
+            ->whereNull('mailed_at')->exists();
     }
 
     private function order(string $orderId): OrderSnapshot
