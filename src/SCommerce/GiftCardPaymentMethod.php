@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Illuminate\Container\Container;
 use Seiger\sCommerce\Interfaces\InstallmentPaymentMethodInterface;
 use Seiger\sCommerce\Payment\BasePaymentMethod;
@@ -22,6 +23,21 @@ class GiftCardPaymentMethod extends BasePaymentMethod implements InstallmentPaym
     public function getType(): string
     {
         return '<b>' . htmlspecialchars((string) __('aVoucher::global.giftcard_method'), ENT_QUOTES) . '</b> (giftcard)';
+    }
+
+    /**
+     * Off with `redeem.enabled=false` even while the method row is active. sCheckout::getPayments() does not
+     * ask isActive(), so a themed list can still show the row: deactivate it too (README, Known limits).
+     */
+    public function isActive(): bool
+    {
+        try {
+            $app = Container::getInstance();
+
+            return parent::isActive() && (!$app->bound(GiftCardRedeemer::class) || $app->make(GiftCardRedeemer::class)->enabled());
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** Checkout calls this before it saves the order: no held card, no order. */

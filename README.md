@@ -67,6 +67,7 @@ php artisan migrate
    php artisan avoucher:giftcards:release-holds
    ```
    To switch gift cards off, set `AVOUCHER_GIFT_CARDS=false` (no new cards) and `AVOUCHER_REDEEM=false` (no payment),
+   also run `php artisan avoucher:giftcards:payment-method --disable` so the sCommerce method row is inactive,
    see [Switching gift cards off](docs/paying-with-gift-cards.md#switching-gift-cards-off).
 4. For promo codes, add `[!aVoucherPromo!]` to the cart or checkout and create a promotion:
    ```
@@ -75,6 +76,12 @@ php artisan migrate
 
 Buy a gift card product and pay the order. The code appears on the thank-you page and arrives by email, and
 `php artisan avoucher:giftcards <order>` lists it by its last 4 characters (`****-WP4C`).
+
+## Known limits
+
+- sCommerce lists payment methods from the active `s_payment_methods` rows and does not ask the method class. With
+  `AVOUCHER_REDEEM=false` the gift card method reports itself inactive and refuses every payment, but a checkout
+  that lists the row still shows it: run `php artisan avoucher:giftcards:payment-method --disable` as well.
 
 ## Documentation
 

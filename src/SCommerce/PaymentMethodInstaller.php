@@ -35,4 +35,19 @@ final class PaymentMethodInstaller
 
         return ['created' => $created, 'id' => (int) $row->getKey(), 'key' => GiftCardCheckout::NAME, 'active' => (bool) $row->active];
     }
+
+    /** Switches the row off so sCommerce stops loading the method; false when there is no row. */
+    public function deactivate(): bool
+    {
+        $row = sPaymentMethod::query()->where('name', GiftCardCheckout::NAME)->where('identifier', '')->first();
+
+        if ($row === null) {
+            return false;
+        }
+
+        $row->active = false;
+        $row->save();
+
+        return true;
+    }
 }

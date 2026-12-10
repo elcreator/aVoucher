@@ -847,6 +847,17 @@ it('refuses code entry, shows no widget and offers no pay form when the method i
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
 })->with(['setting' => 'setting', 'inactive method row' => 'row']);
 
+it('reports the method inactive when redemption is off and deactivates the row on request', function () {
+    app(PaymentMethodInstaller::class)->install();
+    expect(avoucherMethod()->isActive())->toBeTrue();
+
+    avoucherSwitchOff($this->app, 'setting');
+    expect(avoucherMethod()->isActive())->toBeFalse();
+
+    expect(app(PaymentMethodInstaller::class)->deactivate())->toBeTrue()
+        ->and((bool) Seiger\sCommerce\Models\sPaymentMethod::query()->where('name', 'giftcard')->value('active'))->toBeFalse();
+});
+
 it('frees a held card when only the pay form is rendered after the method went off', function (string $how) {
     $card = avoucherCard(5000);
     avoucherRedeemer()->apply($card['code']);
