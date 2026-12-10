@@ -931,6 +931,27 @@ it('switches the method row off while redemption is off and back on only when it
         ->and(avoucherRowState())->toBe([true, []]);
 });
 
+it('keeps the marker and the row flag together when a write fails between them, and locks the row in a transaction', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $levels = [];
+    DB::listen(function ($query) use (&$levels) {
+        $levels[] = [$query->sql, DB::transactionLevel()];
+        if (str_starts_with($query->sql, 'update "s_payment_methods"')) {
+            throw new RuntimeException('write failed');
+        }
+    });
+
+    expect(fn () => $installer->sync(false))->toThrow(RuntimeException::class)
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0)
+        ->and(avoucherRowState()[0])->toBeTrue()
+        ->and($levels[0][1])->toBe(1);
+
+    // Same for the admin's switch-off: the row flag and the marker are written together.
+    expect(fn () => $installer->deactivate())->toThrow(RuntimeException::class)
+        ->and(avoucherRowState()[0])->toBeTrue();
+});
+
 it('leaves a row an admin switched off alone when redemption comes back', function () {
     $installer = app(PaymentMethodInstaller::class);
     $installer->install();

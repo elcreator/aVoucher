@@ -45,17 +45,18 @@ final class PaymentMethodInstaller
     /** Switches the row off so sCommerce stops loading the method; false when there is no row. */
     public function deactivate(): bool
     {
-        $row = sPaymentMethod::query()->where('name', GiftCardCheckout::NAME)->where('identifier', '')->first();
+        return DB::transaction(function (): bool {
+            $row = $this->raw(true);
 
-        if ($row === null) {
-            return false;
-        }
+            if ($row === null) {
+                return false;
+            }
 
-        $row->active = false;
-        $row->save();
-        $this->forget(); // an admin's choice: sync() never switches it back on
+            DB::table('s_payment_methods')->where('id', $row->id)->update(['active' => false]);
+            $this->forget($row); // an admin's choice: sync() never switches it back on
 
-        return true;
+            return true;
+        });
     }
 
     /**
@@ -65,7 +66,13 @@ final class PaymentMethodInstaller
      */
     public function sync(bool $redeemEnabled): bool
     {
-        $row = $this->raw();
+        // One transaction on the locked row: the marker and the row's flag never diverge.
+        return DB::transaction(fn (): bool => $this->syncLocked($redeemEnabled));
+    }
+
+    private function syncLocked(bool $redeemEnabled): bool
+    {
+        $row = $this->raw(true);
 
         if ($row === null) {
             return false;
@@ -98,14 +105,8 @@ final class PaymentMethodInstaller
         return DB::table(self::TABLE)->where('payment_method_id', $id)->exists();
     }
 
-    private function forget(): void
+    private function forget(object $row): void
     {
-        $row = $this->raw();
-
-        if ($row === null) {
-            return;
-        }
-
         DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
         $settings = self::settings($row->settings ?? null);
 
@@ -115,9 +116,11 @@ final class PaymentMethodInstaller
         }
     }
 
-    private function raw(): ?object
+    private function raw(bool $lock = false): ?object
     {
-        return DB::table('s_payment_methods')->where('name', GiftCardCheckout::NAME)->where('identifier', '')->first();
+        $query = DB::table('s_payment_methods')->where('name', GiftCardCheckout::NAME)->where('identifier', '');
+
+        return ($lock ? $query->lockForUpdate() : $query)->first();
     }
 
     /** @return array<string, mixed> */
