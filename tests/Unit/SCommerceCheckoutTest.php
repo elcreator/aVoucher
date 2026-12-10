@@ -925,7 +925,7 @@ it('switches the method row off while redemption is off and back on only when it
 
     expect($installer->sync(true))->toBeFalse()
         ->and($installer->sync(false))->toBeTrue()
-        ->and(avoucherRowState())->toBe([false, ['avoucher_auto_off' => true]])
+        ->and(avoucherRowState())->toBe([false, []])
         ->and($installer->sync(false))->toBeFalse()
         ->and($installer->sync(true))->toBeTrue()
         ->and(avoucherRowState())->toBe([true, []]);
@@ -944,6 +944,26 @@ it('leaves a row an admin switched off alone when redemption comes back', functi
     DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false]);
     expect($installer->sync(false))->toBeFalse()
         ->and($installer->sync(true))->toBeFalse();
+});
+
+it('restores the row after an admin save wiped the row settings', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['settings' => json_encode(['x' => 1])]);
+
+    expect($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, ['x' => 1]]);
+});
+
+it('still honours a marker an earlier version wrote into the row settings', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    DB::table('s_payment_methods')->where('name', 'giftcard')
+        ->update(['active' => false, 'settings' => json_encode(['avoucher_auto_off' => true])]);
+
+    expect($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, []]);
 });
 
 it('syncs nothing without a row', function () {

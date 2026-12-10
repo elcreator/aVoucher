@@ -11,7 +11,9 @@ use Seiger\sCommerce\Models\sPaymentMethod;
  */
 final class PaymentMethodInstaller
 {
-    /** Key in the row's `settings`: the row was switched off by sync(), not by an admin. */
+    private const TABLE = 'avoucher_method_marks';
+
+    /** Legacy marker in the row's `settings` (the sCommerce manager can erase it); still honoured, never written. */
     private const MARK = 'avoucher_auto_off';
 
     /**
@@ -70,12 +72,18 @@ final class PaymentMethodInstaller
         }
 
         $settings = self::settings($row->settings ?? null);
+        $marked = $this->marked($row->id) || !empty($settings[self::MARK]);
 
         if (!$redeemEnabled && $row->active) {
-            $update = ['active' => false, 'settings' => self::encode($settings + [self::MARK => true])];
-        } elseif ($redeemEnabled && !empty($settings[self::MARK])) {
-            unset($settings[self::MARK]);
-            $update = ['active' => true, 'settings' => self::encode($settings)];
+            $update = ['active' => false];
+            DB::table(self::TABLE)->insertOrIgnore(['payment_method_id' => $row->id, 'created_at' => now()]);
+        } elseif ($redeemEnabled && $marked) {
+            $update = ['active' => true];
+            unset($settings[self::MARK]); // a mark written by an earlier version
+            if (isset($row->settings) && array_key_exists(self::MARK, self::settings($row->settings))) {
+                $update['settings'] = self::encode($settings);
+            }
+            DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
         } else {
             return false;
         }
@@ -85,10 +93,21 @@ final class PaymentMethodInstaller
         return true;
     }
 
+    private function marked(int|string $id): bool
+    {
+        return DB::table(self::TABLE)->where('payment_method_id', $id)->exists();
+    }
+
     private function forget(): void
     {
         $row = $this->raw();
-        $settings = $row === null ? [] : self::settings($row->settings ?? null);
+
+        if ($row === null) {
+            return;
+        }
+
+        DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
+        $settings = self::settings($row->settings ?? null);
 
         if (isset($settings[self::MARK])) {
             unset($settings[self::MARK]);
