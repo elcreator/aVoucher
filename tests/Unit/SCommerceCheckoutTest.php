@@ -1037,3 +1037,24 @@ it('refuses a pay-link payment with the usual answer once the method is off', fu
         ->and(avoucherRowState()[0])->toBeFalse()
         ->and(avoucherMethod()->validatePayment([]))->toBeFalse();
 });
+
+it('deactivates the row before the marker migration ran', function () {
+    app(PaymentMethodInstaller::class)->install();
+    Schema::drop('avoucher_method_marks');
+
+    expect(app(PaymentMethodInstaller::class)->deactivate())->toBeTrue()
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(app(PaymentMethodInstaller::class)->sync(false))->toBeFalse();
+});
+
+it('drops a marker that recorded no updated_at when an admin saved the row afterwards', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['updated_at' => null]);
+    $installer->sync(false);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['updated_at' => '2026-12-11 10:00:00']);
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0);
+});

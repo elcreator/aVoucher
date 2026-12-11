@@ -3,6 +3,7 @@
 namespace Elcreator\aVoucher\SCommerce;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Seiger\sCommerce\Models\sPaymentMethod;
 
 /**
@@ -15,6 +16,8 @@ final class PaymentMethodInstaller
 
     /** Legacy marker in the row's `settings` (the sCommerce manager can erase it); still honoured, never written. */
     private const MARK = 'avoucher_auto_off';
+
+    private bool $hasMarks = false; // only a found table is cached
 
     /**
      * @param array{active?: bool, position?: int, title?: array<string, string>} $options used only when the row is created
@@ -121,12 +124,17 @@ final class PaymentMethodInstaller
             return null;
         }
 
-        $mark = DB::table(self::TABLE)->where('payment_method_id', $row->id)->first();
+        $hasMarks = $this->hasMarks();
+        $mark = $hasMarks ? DB::table(self::TABLE)->where('payment_method_id', $row->id)->first() : null;
         $legacy = !empty(self::settings($row->settings ?? null)[self::MARK]);
-        $saved = $mark !== null && $mark->row_updated_at !== null && (string) $mark->row_updated_at !== (string) ($row->updated_at ?? '');
+        $saved = $mark !== null && (string) ($mark->row_updated_at ?? '') !== (string) ($row->updated_at ?? '');
         $ours = ($mark !== null && !$saved) || $legacy;
 
         if (!$redeemEnabled && $row->active) {
+            if (!$hasMarks) {
+                return null; // cannot remember that we switched it off: leave the row until the migration ran
+            }
+
             return ['update' => ['active' => false], 'mark' => true, 'unmark' => false];
         }
 
@@ -141,9 +149,18 @@ final class PaymentMethodInstaller
         return null;
     }
 
+    /** The marker table exists once the package migration ran; `--disable` must work before that. */
+    private function hasMarks(): bool
+    {
+        return $this->hasMarks || ($this->hasMarks = Schema::hasTable(self::TABLE));
+    }
+
     private function forget(object $row): void
     {
-        DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
+        if ($this->hasMarks()) {
+            DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
+        }
+
         $settings = self::settings($row->settings ?? null);
 
         if (isset($settings[self::MARK])) {
