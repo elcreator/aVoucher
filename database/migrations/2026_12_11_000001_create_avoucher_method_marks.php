@@ -15,6 +15,11 @@ return new class extends Migration {
             Schema::create('avoucher_method_marks', function (Blueprint $table) {
                 $table->unsignedBigInteger('payment_method_id')->primary();
                 $table->timestamp('created_at')->nullable();
+                $table->string('row_updated_at')->nullable(); // the row's updated_at when we switched it off
+            });
+        } elseif (!Schema::hasColumn('avoucher_method_marks', 'row_updated_at')) {
+            Schema::table('avoucher_method_marks', function (Blueprint $table) {
+                $table->string('row_updated_at')->nullable();
             });
         }
     }

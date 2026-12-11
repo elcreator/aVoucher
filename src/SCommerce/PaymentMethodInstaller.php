@@ -66,6 +66,11 @@ final class PaymentMethodInstaller
      */
     public function sync(bool $redeemEnabled): bool
     {
+        // Boot path: decide without a lock or a transaction, and only lock when something must change.
+        if ($this->plan($redeemEnabled, $this->raw()) === null) {
+            return false;
+        }
+
         // One transaction on the locked row: the marker and the row's flag never diverge.
         return DB::transaction(fn (): bool => $this->syncLocked($redeemEnabled));
     }
@@ -74,35 +79,66 @@ final class PaymentMethodInstaller
     {
         $row = $this->raw(true);
 
-        if ($row === null) {
+        if ($row === null || ($plan = $this->plan($redeemEnabled, $row)) === null) {
             return false;
         }
 
+        $update = $plan['update'];
         $settings = self::settings($row->settings ?? null);
-        $marked = $this->marked($row->id) || !empty($settings[self::MARK]);
 
-        if (!$redeemEnabled && $row->active) {
-            $update = ['active' => false];
-            DB::table(self::TABLE)->insertOrIgnore(['payment_method_id' => $row->id, 'created_at' => now()]);
-        } elseif ($redeemEnabled && $marked) {
-            $update = ['active' => true];
-            unset($settings[self::MARK]); // a mark written by an earlier version
-            if (isset($row->settings) && array_key_exists(self::MARK, self::settings($row->settings))) {
-                $update['settings'] = self::encode($settings);
-            }
+        if ($plan['mark']) {
             DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
-        } else {
-            return false;
+            DB::table(self::TABLE)->insert([
+                'payment_method_id' => $row->id,
+                'created_at' => now(),
+                'row_updated_at' => $row->updated_at ?? null,
+            ]);
+        } elseif ($plan['unmark']) {
+            DB::table(self::TABLE)->where('payment_method_id', $row->id)->delete();
         }
 
-        DB::table('s_payment_methods')->where('id', $row->id)->update($update);
+        if ($plan['unmark'] && array_key_exists(self::MARK, $settings)) {
+            unset($settings[self::MARK]); // a mark written by an earlier version
+            $update['settings'] = self::encode($settings);
+        }
 
-        return true;
+        if ($update !== []) {
+            DB::table('s_payment_methods')->where('id', $row->id)->update($update);
+        }
+
+        return $plan['update'] !== [];
     }
 
-    private function marked(int|string $id): bool
+    /**
+     * What a sync must do for this row, or null for nothing. A marker whose recorded `updated_at` no longer matches
+     * the row means an administrator saved the row after we switched it off: that is their decision, so it is dropped.
+     *
+     * @return array{update: array<string, mixed>, mark: bool, unmark: bool}|null
+     */
+    private function plan(bool $redeemEnabled, ?object $row): ?array
     {
-        return DB::table(self::TABLE)->where('payment_method_id', $id)->exists();
+        if ($row === null) {
+            return null;
+        }
+
+        $mark = DB::table(self::TABLE)->where('payment_method_id', $row->id)->first();
+        $legacy = !empty(self::settings($row->settings ?? null)[self::MARK]);
+        $saved = $mark !== null && $mark->row_updated_at !== null && (string) $mark->row_updated_at !== (string) ($row->updated_at ?? '');
+        $ours = ($mark !== null && !$saved) || $legacy;
+
+        if (!$redeemEnabled && $row->active) {
+            return ['update' => ['active' => false], 'mark' => true, 'unmark' => false];
+        }
+
+        if ($redeemEnabled && $ours) {
+            return ['update' => ['active' => true], 'mark' => false, 'unmark' => true];
+        }
+
+        if ($saved) {
+            return ['update' => [], 'mark' => false, 'unmark' => true];
+        }
+
+        return null;
     }
 
     private function forget(object $row): void

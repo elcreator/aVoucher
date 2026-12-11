@@ -945,7 +945,7 @@ it('keeps the marker and the row flag together when a write fails between them, 
     expect(fn () => $installer->sync(false))->toThrow(RuntimeException::class)
         ->and(DB::table('avoucher_method_marks')->count())->toBe(0)
         ->and(avoucherRowState()[0])->toBeTrue()
-        ->and($levels[0][1])->toBe(1);
+        ->and(max(array_column($levels, 1)))->toBe(1);
 
     // Same for the admin's switch-off: the row flag and the marker are written together.
     expect(fn () => $installer->deactivate())->toThrow(RuntimeException::class)
@@ -965,6 +965,37 @@ it('leaves a row an admin switched off alone when redemption comes back', functi
     DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false]);
     expect($installer->sync(false))->toBeFalse()
         ->and($installer->sync(true))->toBeFalse();
+});
+
+it('treats an admin saving the row inactive after the auto-off as their decision', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    // The sCommerce manager save: inactive again, but updated_at moves.
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false, 'updated_at' => '2031-01-01 00:00:00']);
+
+    expect($installer->sync(false))->toBeFalse()
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0)
+        ->and($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse();
+});
+
+it('runs no transaction and no lock on a boot with nothing to change', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    $queries = [];
+    DB::listen(function ($query) use (&$queries) {
+        $queries[] = [$query->sql, DB::transactionLevel()];
+    });
+
+    expect($installer->sync(false))->toBeFalse()
+        ->and(array_filter($queries, fn ($q) => $q[1] > 0 || stripos($q[0], 'for update') !== false))->toBe([]);
+
+    app(PaymentMethodInstaller::class)->deactivate();
+    $queries = [];
+    expect($installer->sync(true))->toBeFalse()
+        ->and(array_filter($queries, fn ($q) => $q[1] > 0))->toBe([]);
 });
 
 it('restores the row after an admin save wiped the row settings', function () {
