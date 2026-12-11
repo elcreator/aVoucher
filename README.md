@@ -89,8 +89,7 @@ no gift card payment method or promo code bridge, no snippets, routes, console c
 listener also stays, so erasure and export still cover the data stored while the package was on.
 
 Events published while the package is off are not queued for it and do not arrive after it is switched on again. To
-pause only temporarily, pause the package consumer in Manager (Deliveries) or disable the connection with
-`afina:connection:disable`; the queue then keeps filling. For a staging copy of a site, set `AVOUCHER_ENABLED=false`.
+pause only temporarily, pause the package consumer in Manager (Deliveries); the queue then keeps filling. For a staging copy of a site, set `AVOUCHER_ENABLED=false`.
 
 ## Tests
 
