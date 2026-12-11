@@ -55,10 +55,43 @@ it('does not touch the database or the secret while the provider registers', fun
     expect($queries)->toBe(0);
 });
 
-it('registers nothing when switched off', function () {
-    $app = avoucherBoot(['enable' => false]);
+it('registers nothing in the core but the data subject listener when switched off', function () {
+    $app = avoucherBoot(['enabled' => false]);
+    $app->instance('events', new Illuminate\Events\Dispatcher($app));
+    (new aVoucherServiceProvider($app))->boot();
+    $events = $app->make('events');
 
-    expect($app->make(SubscriptionRegistry::class)->handledConsumers())->toBe([]);
+    expect($app->make(SubscriptionRegistry::class)->handledConsumers())->toBe([])
+        ->and($app->make(Elcreator\aFina\Finance\ProviderRegistry::class)->hasInternalSource(aVoucherServiceProvider::PAYMENT_SOURCE))->toBeFalse()
+        ->and(AvoucherTestCore::$snippets)->toBe([])
+        ->and($events->hasListeners(aVoucherServiceProvider::SUBJECT_DATA))->toBeTrue()
+        ->and($events->hasListeners(aVoucherServiceProvider::COLLECT_BYPASS))->toBeFalse()
+        ->and($events->hasListeners(Elcreator\aVoucher\SCommerce\GiftCardBridge::CANCELLED))->toBeFalse();
+});
+
+it('still erases recipient data through the subject listener when switched off', function () {
+    $app = avoucherBoot(['enabled' => false]);
+    $app->instance('events', new Illuminate\Events\Dispatcher($app));
+    (new aVoucherServiceProvider($app))->boot();
+    $card = avoucherCard();
+    $app->make(Elcreator\aVoucher\Privacy\RecipientData::class)->store($card['id'], new Elcreator\aVoucher\Privacy\Recipient('Ann', 'ann@example.test', 'Enjoy'));
+    $app['config']->set(Elcreator\aFina\Privacy\SharedSubject::SETTING, true);
+
+    $result = (new Elcreator\aFina\Privacy\SharedSubject())->ask('erase', Elcreator\aFina\Privacy\SharedSubject::subject('ann@example.test', null, []), false, ['actor' => 'dpo', 'reason' => 'request']);
+
+    expect($result[0]['erased'])->toBe(1)
+        ->and(DB::table('avoucher_recipients')->count())->toBe(0);
+});
+
+it('registers consumers, the payment source, snippets and the bypass when enabled', function () {
+    $app = avoucherBoot(['enabled' => true]);
+    $app->instance('events', new Illuminate\Events\Dispatcher($app));
+    (new aVoucherServiceProvider($app))->boot();
+
+    expect($app->make(SubscriptionRegistry::class)->handledConsumers())->toBe([AVOUCHER_LIVE, AVOUCHER_TEST])
+        ->and($app->make(Elcreator\aFina\Finance\ProviderRegistry::class)->hasInternalSource(aVoucherServiceProvider::PAYMENT_SOURCE))->toBeTrue()
+        ->and(AvoucherTestCore::$snippets)->toHaveKeys(['aVoucherCodes', 'aVoucherPromo', 'aVoucherGiftCard'])
+        ->and($app->make('events')->hasListeners(aVoucherServiceProvider::COLLECT_BYPASS))->toBeTrue();
 });
 
 it('fails ORDER_SOURCE_MISSING permanently, without a fatal, when no order source is bound', function () {

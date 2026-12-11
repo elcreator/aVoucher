@@ -220,6 +220,11 @@ class aVoucherServiceProvider extends ServiceProvider
         ));
         $this->app->bind(GuestLinkController::class);
 
+        // Switched off: no payment source and no event consumers; the data subject listener lives in boot().
+        if (!$this->enabled()) {
+            return;
+        }
+
         // The source id is reserved on Finance's own registry once it exists, never on a throwaway instance.
         $source = static fn (ProviderRegistry $providers) => $providers->registerInternalSource(self::PAYMENT_SOURCE);
 
@@ -243,10 +248,6 @@ class aVoucherServiceProvider extends ServiceProvider
     /** A live and a test consumer: a test payment issues test cards, a live one live cards. */
     private function subscribe(SubscriptionRegistry $registry, Container $app): void
     {
-        if (!(bool) $app['config']->get('cms.settings.' . self::NAME . '.enable', true)) {
-            return;
-        }
-
         $settings = $app->make(GiftCardSettings::class);
 
         foreach ([CodeRepository::LIVE, CodeRepository::TEST] as $environment) {
@@ -265,7 +266,16 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(dirname(__DIR__) . '/database/migrations');
         $this->loadTranslationsFrom(dirname(__DIR__) . '/lang', self::NAME);
         $this->loadViewsFrom(dirname(__DIR__) . '/views', self::NAME);
-        $this->commands([GiftCardsCommand::class, RecipientEraseCommand::class, ReleaseHoldsCommand::class,
+        $this->commands([RecipientEraseCommand::class]);
+        $this->registerSubjectListener();
+
+        // Switched off: only the data subject listener and the erase command stay, so erasure and export
+        // still cover what was stored while the package was on.
+        if (!$this->enabled()) {
+            return;
+        }
+
+        $this->commands([GiftCardsCommand::class, ReleaseHoldsCommand::class,
             PromoCreateCommand::class, PromoGenerateCommand::class, PromoStatsCommand::class, PromoDisableCommand::class]);
 
         if ($this->app->bound('router')) {
@@ -286,21 +296,34 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->registerMcpTools();
     }
 
-    /**
-     * Answers to string events of packages aVoucher never requires (aCloudflare, and aFina's shared
-     * data subject requests); nobody fires them unless those packages exist. Once per container.
-     */
+    /** The top-level `enabled` switch (AVOUCHER_ENABLED). */
+    private function enabled(): bool
+    {
+        return (bool) $this->app['config']->get('cms.settings.' . self::NAME . '.enabled', true);
+    }
+
+    /** Answers aFina's shared data subject requests, also while the package is off. Once per container. */
+    private function registerSubjectListener(): void
+    {
+        if (!$this->app->bound('events') || $this->app->bound(SubjectListener::class)) {
+            return;
+        }
+
+        $app = $this->app;
+        $listener = new SubjectListener(static fn (): RecipientData => $app->make(RecipientData::class));
+        $app->instance(SubjectListener::class, $listener);
+        $app->make('events')->listen(self::SUBJECT_DATA, $listener);
+    }
+
+    /** Answers the aCloudflare string event; nobody fires it unless aCloudflare exists. Once per container. */
     private function registerSoftListeners(): void
     {
         if (!$this->app->bound('events') || $this->app->bound(EdgeBypass::class)) {
             return;
         }
 
-        $app = $this->app;
-        $app->instance(EdgeBypass::class, new EdgeBypass());
-        $events = $app->make('events');
-        $events->listen(self::COLLECT_BYPASS, $app->make(EdgeBypass::class));
-        $events->listen(self::SUBJECT_DATA, new SubjectListener(static fn (): RecipientData => $app->make(RecipientData::class)));
+        $this->app->instance(EdgeBypass::class, new EdgeBypass());
+        $this->app->make('events')->listen(self::COLLECT_BYPASS, $this->app->make(EdgeBypass::class));
     }
 
     /**

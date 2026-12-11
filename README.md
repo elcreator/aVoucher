@@ -81,6 +81,16 @@ Buy a gift card product and pay the order. The code appears on the thank-you pag
 
 More clips of aVoucher on the [evo-shop-demo](https://github.com/elcreator/evo-shop-demo) stand: [docs/videos.md](docs/videos.md).
 
+## Turning the package off
+
+Set `AVOUCHER_ENABLED=false` (config key `enabled`). aVoucher then registers nothing in the core: no event consumers,
+no gift card payment method or promo code bridge, no snippets, routes, console commands (except
+`avoucher:recipient:erase`), Manager pages or MCP tools. Migrations, config and language files stay. The data subject
+listener also stays, so erasure and export still cover the data stored while the package was on.
+
+Events published while the package is off are not queued for it and do not arrive after it is switched on again. To
+pause only temporarily, pause the package consumer in Manager (Deliveries); the queue then keeps filling. For a staging copy of a site, set `AVOUCHER_ENABLED=false`.
+
 ## Tests
 
 ```
