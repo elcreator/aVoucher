@@ -153,6 +153,8 @@ answer.
 
 ## Switching gift cards off
 
+All options are in the [Configuration reference](configuration.md).
+
 Two independent settings, both on by default:
 
 | Setting | Env | Off means |

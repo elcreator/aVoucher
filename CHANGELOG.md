@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: `docs/configuration.md` lists every option with its environment variable, default and where it is set; a test keeps it complete.
 - Changed: README shortened with a one-sentence pitch; requirements detail moved to docs.
 
 - Removed: the promo code guard no longer probes the old sCommerce `order-events` feature; sCommerce 1.4.2 and PHP 8.4
