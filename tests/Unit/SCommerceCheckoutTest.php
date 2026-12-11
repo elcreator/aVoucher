@@ -72,6 +72,7 @@ beforeEach(function () {
         $t->integer('position')->default(0);
         $t->text('title')->nullable();
         $t->text('description')->nullable();
+        $t->text('settings')->nullable();
         $t->timestamps();
     });
 
@@ -909,4 +910,151 @@ it('keeps the method available when its row is active or missing', function () {
     app(PaymentMethodInstaller::class)->install();
 
     expect(avoucherRedeemer()->apply($card['code'])->ok())->toBeTrue();
+});
+
+function avoucherRowState(): array
+{
+    $row = DB::table('s_payment_methods')->where('name', 'giftcard')->first();
+
+    return [(bool) $row->active, json_decode((string) $row->settings, true) ?: []];
+}
+
+it('switches the method row off while redemption is off and back on only when it did so', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and($installer->sync(false))->toBeTrue()
+        ->and(avoucherRowState())->toBe([false, []])
+        ->and($installer->sync(false))->toBeFalse()
+        ->and($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, []]);
+});
+
+it('keeps the marker and the row flag together when a write fails between them, and locks the row in a transaction', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $levels = [];
+    DB::listen(function ($query) use (&$levels) {
+        $levels[] = [$query->sql, DB::transactionLevel()];
+        if (str_starts_with($query->sql, 'update "s_payment_methods"')) {
+            throw new RuntimeException('write failed');
+        }
+    });
+
+    expect(fn () => $installer->sync(false))->toThrow(RuntimeException::class)
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0)
+        ->and(avoucherRowState()[0])->toBeTrue()
+        ->and(max(array_column($levels, 1)))->toBe(1);
+
+    // Same for the admin's switch-off: the row flag and the marker are written together.
+    expect(fn () => $installer->deactivate())->toThrow(RuntimeException::class)
+        ->and(avoucherRowState()[0])->toBeTrue();
+});
+
+it('leaves a row an admin switched off alone when redemption comes back', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    $installer->deactivate();
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse();
+
+    $installer->install(['active' => false]);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false]);
+    expect($installer->sync(false))->toBeFalse()
+        ->and($installer->sync(true))->toBeFalse();
+});
+
+it('treats an admin saving the row inactive after the auto-off as their decision', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    // The sCommerce manager save: inactive again, but updated_at moves.
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['active' => false, 'updated_at' => '2031-01-01 00:00:00']);
+
+    expect($installer->sync(false))->toBeFalse()
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0)
+        ->and($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse();
+});
+
+it('runs no transaction and no lock on a boot with nothing to change', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    $queries = [];
+    DB::listen(function ($query) use (&$queries) {
+        $queries[] = [$query->sql, DB::transactionLevel()];
+    });
+
+    expect($installer->sync(false))->toBeFalse()
+        ->and(array_filter($queries, fn ($q) => $q[1] > 0 || stripos($q[0], 'for update') !== false))->toBe([]);
+
+    app(PaymentMethodInstaller::class)->deactivate();
+    $queries = [];
+    expect($installer->sync(true))->toBeFalse()
+        ->and(array_filter($queries, fn ($q) => $q[1] > 0))->toBe([]);
+});
+
+it('restores the row after an admin save wiped the row settings', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    $installer->sync(false);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['settings' => json_encode(['x' => 1])]);
+
+    expect($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, ['x' => 1]]);
+});
+
+it('still honours a marker an earlier version wrote into the row settings', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    DB::table('s_payment_methods')->where('name', 'giftcard')
+        ->update(['active' => false, 'settings' => json_encode(['avoucher_auto_off' => true])]);
+
+    expect($installer->sync(true))->toBeTrue()
+        ->and(avoucherRowState())->toBe([true, []]);
+});
+
+it('syncs nothing without a row', function () {
+    expect(app(PaymentMethodInstaller::class)->sync(false))->toBeFalse();
+});
+
+it('refuses a pay-link payment with the usual answer once the method is off', function () {
+    $card = avoucherCard(5000);
+    $order = avoucherScOrder(4000);
+    app(PaymentMethodInstaller::class)->install();
+    avoucherSwitchOff($this->app, 'setting');
+    app(PaymentMethodInstaller::class)->sync(false);
+
+    $result = avoucherMethod()->processPayment(['order' => $order->identifier, 'giftcard_code' => $card['code']]);
+
+    expect($result['success'])->toBeFalse()
+        ->and($result['message'])->not->toBe('')
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(avoucherMethod()->validatePayment([]))->toBeFalse();
+});
+
+it('deactivates the row before the marker migration ran', function () {
+    app(PaymentMethodInstaller::class)->install();
+    Schema::drop('avoucher_method_marks');
+
+    expect(app(PaymentMethodInstaller::class)->deactivate())->toBeTrue()
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(app(PaymentMethodInstaller::class)->sync(false))->toBeFalse();
+});
+
+it('drops a marker that recorded no updated_at when an admin saved the row afterwards', function () {
+    $installer = app(PaymentMethodInstaller::class);
+    $installer->install();
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['updated_at' => null]);
+    $installer->sync(false);
+    DB::table('s_payment_methods')->where('name', 'giftcard')->update(['updated_at' => '2026-12-11 10:00:00']);
+
+    expect($installer->sync(true))->toBeFalse()
+        ->and(avoucherRowState()[0])->toBeFalse()
+        ->and(DB::table('avoucher_method_marks')->count())->toBe(0);
 });

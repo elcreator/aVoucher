@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- With `redeem.enabled=false` the `giftcard` method row of `s_payment_methods` is switched off at boot, so the method
+  disappears from checkout and pay links without `--disable`; it is switched back on only if aVoucher switched it off.
 - Gift cards can be switched off: `gift_cards.enabled` (`AVOUCHER_GIFT_CARDS`) stops issuing new cards, `redeem.enabled`
   (`AVOUCHER_REDEEM`) or an inactive sCommerce `giftcard` method row stops code entry, holds, the cart widget and the
   pay form. Credit-back and refunds of orders already paid by card keep working.
