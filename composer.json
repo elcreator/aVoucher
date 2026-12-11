@@ -1,6 +1,6 @@
 {
   "name": "elcreator/avoucher",
-  "description": "aVoucher — gift cards and promo codes for Evolution CMS shops, built on the aFina integration kernel.",
+  "description": "aVoucher helps Evolution CMS shop owners sell gift cards and run promo codes by issuing, delivering and redeeming codes on one shared code engine on top of the aFina integration kernel.",
   "type": "evolutioncms-plugin",
   "keywords": ["evo", "evocms", "evolution-cms", "gift-card", "voucher", "promo-code", "scommerce"],
   "license": "GPL-3.0-or-later",

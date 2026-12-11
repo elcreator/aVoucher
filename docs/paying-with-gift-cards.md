@@ -188,3 +188,10 @@ Money paid by gift card goes back onto the card, never out as cash:
 Voiding the unused cards of a refunded order (the order that **sold** the cards) also waits for that refund event.
 `GiftCardVoids::voidUnused()` is its extension point. It voids cards that are still unspent and keeps partly spent ones
 for the operator.
+
+## Requirements in detail
+
+Issuing reaches the shop only through aFina's order provider. Paying with a card records an aFina Finance capture
+and a row of the sCommerce payments ledger (`PaymentFlow`). It is wired only when sCommerce, PHP 8.4 and aFina Finance
+are present; without them the package loads and issues cards as before. The rest of an order that the cards do not
+cover is paid through aFina's sCommerce payment methods. Promo codes are applied to orders with sCommerce 1.4.2 on PHP 8.4.

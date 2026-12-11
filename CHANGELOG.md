@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Changed: README shortened with a one-sentence pitch; requirements detail moved to docs.
+
 - Removed: the promo code guard no longer probes the old sCommerce `order-events` feature; sCommerce 1.4.2 and PHP 8.4
   with the order classes are enough.
 - With `redeem.enabled=false` the `giftcard` method row of `s_payment_methods` is switched off at boot, so the method
