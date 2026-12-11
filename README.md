@@ -1,6 +1,6 @@
 # aVoucher
 
-aVoucher helps Evolution CMS shop owners sell gift cards and run promo codes by issuing, delivering and redeeming codes on one shared code engine on top of the aFina integration kernel.
+aVoucher helps Evolution CMS shop owners sell gift cards and run promo codes by issuing, delivering and redeeming codes on one shared code engine on top of the [aFina](https://github.com/elcreator/aFina) integration kernel.
 
 [![Buying a gift card](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.webp)](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.mp4)
 
@@ -78,7 +78,7 @@ Buy a gift card product and pay the order. The code appears on the thank-you pag
 
 ## Videos
 
-More clips of aVoucher on the evo-shop-demo stand: [docs/videos.md](docs/videos.md).
+More clips of aVoucher on the [evo-shop-demo](https://github.com/elcreator/evo-shop-demo) stand: [docs/videos.md](docs/videos.md).
 
 ## Tests
 
