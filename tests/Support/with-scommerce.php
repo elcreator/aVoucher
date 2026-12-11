@@ -19,15 +19,8 @@ namespace Seiger\sCommerce\Models {
 }
 
 namespace Seiger\sCommerce {
-    /** Feature detection as sCommerce documents it. */
     class sCommerce
     {
-        public const INTEGRATION_EVENTS_VERSION = 1;
-
-        public static function supportsIntegration(string $feature): bool
-        {
-            return $feature === 'order-events';
-        }
     }
 }
 

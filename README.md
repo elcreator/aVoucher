@@ -33,7 +33,7 @@ PHP 8.3+, Evolution CMS 3.5.9+ and aFina with Finance (K21+). sCommerce 1.4.2+ i
 and a row of the sCommerce payments ledger (`PaymentFlow`). It is wired only when sCommerce, PHP 8.4 and aFina Finance
 are present; without them the package loads and issues cards as before. The
 rest of an order that the cards do not cover is paid through aFina's sCommerce payment methods. Promo codes are applied
-to orders only when sCommerce reports its order events (`supportsIntegration('order-events')`) on PHP 8.4.
+to orders with sCommerce 1.4.2 on PHP 8.4.
 
 ## Install
 
