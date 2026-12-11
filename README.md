@@ -67,6 +67,7 @@ Buy a gift card product and pay the order. The code appears on the thank-you pag
 
 ## Documentation
 
+- [Configuration reference](docs/configuration.md): every option, its environment variable and where it is set.
 - [Gift cards](docs/gift-cards.md): selling, issuing, code storage, delivery, the console, recipient data and test cards.
 - [Paying with a gift card](docs/paying-with-gift-cards.md): checkout setup, partial payments, aFina Finance and the
   sCommerce ledger, holds and races, brute-force protection and refunds.

@@ -4,7 +4,7 @@
 
 1. Create a product in sCommerce for each face value (for example 25 EUR and 50 EUR). Give it the **Virtual** type
    (enable it under *Available types*) and a SKU.
-2. List the SKUs in the configuration (`gift_cards.skus` or `AVOUCHER_GIFT_CARD_SKUS=GIFT-25,GIFT-50`).
+2. List the SKUs in the configuration (`gift_cards.skus` or `AVOUCHER_GIFT_CARD_SKUS=GIFT-25,GIFT-50`; all options: [Configuration reference](configuration.md)).
 
 **Recognition rule.** An order line sells a gift card when both of these hold:
 
