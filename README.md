@@ -1,16 +1,10 @@
 # aVoucher
 
-Gift cards and promo codes for Evolution CMS shops, built on the aFina integration kernel.
+aVoucher helps Evolution CMS shop owners sell gift cards and run promo codes by issuing, delivering and redeeming codes on one shared code engine on top of the aFina integration kernel.
 
-The package handles two kinds of code on one shared code engine:
+[![Buying a gift card](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.webp)](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.mp4)
 
-- A **gift card** is prepaid money. It is a means of payment and a liability of the shop until it is spent.
-- A **promo code** is a discount. It lowers the price before tax and is never a payment.
-
-The two never share a booking path: a gift card is never a discount, and a promo code is never a payment.
-
-This release issues gift cards for paid orders, delivers them at once, and lets customers pay with them at checkout. It
-also lets customers enter promo codes at checkout (see [Promo codes](docs/promo-codes.md)).
+A **gift card** is prepaid money (a means of payment and a liability); a **promo code** is a discount before tax. They never share a booking path.
 
 ## Features
 
@@ -28,12 +22,7 @@ also lets customers enter promo codes at checkout (see [Promo codes](docs/promo-
 
 ## Requirements
 
-PHP 8.3+, Evolution CMS 3.5.9+ and aFina with Finance (K21+). sCommerce 1.4.2+ is the shop (it needs PHP
-8.4). Issuing reaches the shop only through aFina's order provider. Paying with a card records an aFina Finance capture
-and a row of the sCommerce payments ledger (`PaymentFlow`). It is wired only when sCommerce, PHP 8.4 and aFina Finance
-are present; without them the package loads and issues cards as before. The
-rest of an order that the cards do not cover is paid through aFina's sCommerce payment methods. Promo codes are applied
-to orders with sCommerce 1.4.2 on PHP 8.4.
+PHP 8.3+, Evolution CMS 3.5.9+ and aFina with Finance (K21+). Paying with cards and promo codes need sCommerce 1.4.2+ on PHP 8.4; without them the package loads and issues cards. Details: [Requirements in detail](docs/paying-with-gift-cards.md#requirements-in-detail).
 
 ## Install
 
@@ -89,9 +78,7 @@ Buy a gift card product and pay the order. The code appears on the thank-you pag
 
 ## Videos
 
-Clips of aVoucher on the evo-shop-demo stand: [docs/videos.md](docs/videos.md).
-
-[![Buying a gift card](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.webp)](https://raw.githubusercontent.com/elcreator/videoassets/main/evo-shop-demo/05-buy-gift-card.mp4)
+More clips of aVoucher on the evo-shop-demo stand: [docs/videos.md](docs/videos.md).
 
 ## Tests
 
