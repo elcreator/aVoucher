@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed: the package switch is `enabled` (`AVOUCHER_ENABLED`, was `enable` / `AVOUCHER_ENABLE`). Off, aVoucher registers nothing in the core
+  (consumers, payment source and method, promo bridge, snippets, routes, commands, MCP tools) except the data subject
+  listener and `avoucher:recipient:erase`.
+
 - Docs: `docs/configuration.md` lists every option with its environment variable, default and where it is set; a test keeps it complete.
 - Changed: README shortened with a one-sentence pitch; requirements detail moved to docs.
 

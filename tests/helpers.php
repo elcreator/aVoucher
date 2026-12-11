@@ -115,6 +115,11 @@ function avoucherBoot(array $config = [], bool $register = true): Container
     $container->singleton(InternalPayments::class);
 
     if ($register) {
+        // The switch is read while the provider registers.
+        if (array_key_exists('enabled', $config)) {
+            $container['config']->set('cms.settings.aVoucher.enabled', $config['enabled']);
+        }
+
         (new aVoucherServiceProvider($container))->register();
 
         foreach (['gift_cards.skus' => ['GIFT-25', 'GIFT-50'], ...$config] as $key => $value) {

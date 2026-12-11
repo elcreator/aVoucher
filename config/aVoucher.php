@@ -6,7 +6,8 @@
  * Override any key from `core/custom/config/cms/settings/aVoucher.php`.
  */
 return [
-    'enable' => (bool) env('AVOUCHER_ENABLE', true),
+    // Off: nothing is registered in the core except the data subject (erasure and export) listener.
+    'enabled' => (bool) env('AVOUCHER_ENABLED', true),
 
     // Who issues the codes. A single shop today; kept per code so sellers of a future marketplace can issue their own.
     'issuer' => (string) env('AVOUCHER_ISSUER', 'shop'),
