@@ -90,7 +90,7 @@ class aVoucherServiceProvider extends ServiceProvider
         'Elcreator\aFina\Finance\Internal\InternalPayments',
     ];
 
-    /** Classes the promo code bridge needs besides sCommerce's order events. */
+    /** Classes the promo code bridge needs. */
     public const SCOMMERCE_PROMO_CLASSES = [
         'Seiger\sCommerce\Models\sOrder',
         'Seiger\sCommerce\sCommerce',
@@ -323,8 +323,8 @@ class aVoucherServiceProvider extends ServiceProvider
     }
 
     /**
-     * Capability guard of the promo code bridge: PHP 8.4, the order model and sCommerce's order
-     * events (detected as sCommerce documents it, not by version). No payment class is needed.
+     * Capability guard of the promo code bridge: PHP 8.4 and the sCommerce order model classes
+     * (sCommerce 1.4.2 always has order events). No payment class is needed.
      */
     public static function promoSupported(): bool
     {
@@ -338,9 +338,7 @@ class aVoucherServiceProvider extends ServiceProvider
             }
         }
 
-        $shop = 'Seiger\sCommerce\sCommerce';
-
-        return defined($shop . '::INTEGRATION_EVENTS_VERSION') && method_exists($shop, 'supportsIntegration') && $shop::supportsIntegration('order-events');
+        return true;
     }
 
     /** Capability guard: sCommerce needs PHP 8.4. Without it no class of the bridge is loaded. */

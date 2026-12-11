@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removed: the promo code guard no longer probes the old sCommerce `order-events` feature; sCommerce 1.4.2 and PHP 8.4
+  with the order classes are enough.
 - With `redeem.enabled=false` the `giftcard` method row of `s_payment_methods` is switched off at boot, so the method
   disappears from checkout and pay links without `--disable`; it is switched back on only if aVoucher switched it off.
 - Gift cards can be switched off: `gift_cards.enabled` (`AVOUCHER_GIFT_CARDS`) stops issuing new cards, `redeem.enabled`
