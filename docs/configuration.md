@@ -20,10 +20,12 @@ The package defaults live in `config/aVoucher.php` and are merged under `cms.set
 <?php
 
 return [
-    'gift_cards' => ['max_per_line' => 10],
-    'redeem' => ['attempts' => ['ip' => ['max' => 40, 'minutes' => 60]]],
+    'issuer' => 'my-shop',
+    'codes' => ['length' => 12, 'group' => 4],
 ];
 ```
+
+The merge is shallow: the package calls `mergeConfigFrom`, which merges only the top-level keys. A section (`codes`, `gift_cards`, `redeem`, `promo`, `mcp` or `delivery`) that you set in the override file replaces the whole default section. Keys you leave out of it are not taken from `config/aVoucher.php` and not from the environment variables. So when you override one key of a section, copy the whole section and set every key in it. The example above sets both `codes` keys for this reason.
 
 ### Precedence
 
@@ -31,7 +33,7 @@ return [
 2. Otherwise the environment variable, where the option has one.
 3. Otherwise the default in `config/aVoucher.php`.
 
-An environment variable is read only in `config/aVoucher.php`. If you set the same key in the override file, the variable is ignored for that key. The override file merges per key, so you list only what you change.
+An environment variable is read only in `config/aVoucher.php`. If you set the same key in the override file, the variable is ignored for that key. A section you override must be complete, as described above.
 
 ### When a change takes effect
 

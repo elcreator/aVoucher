@@ -57,3 +57,28 @@ it('documents every environment variable read by the package', function () {
     expect($names)->not->toBe([])
         ->and(array_values(array_filter($names, static fn (string $name) => !str_contains($doc, '`' . $name . '`'))))->toBe([]);
 });
+
+it('states the shallow merge and shows an override example that is complete per section', function () {
+    $config = (static fn () => require dirname(__DIR__, 2) . '/config/aVoucher.php')();
+    $doc = avoucherConfigDoc();
+
+    expect($doc)->toContain('mergeConfigFrom')->toContain('shallow');
+
+    // The package merges config only at the top level (see aVoucherServiceProvider::register).
+    expect(file_get_contents(dirname(__DIR__, 2) . '/src/aVoucherServiceProvider.php'))->toContain('mergeConfigFrom(');
+
+    preg_match('/```php\n(.*?)```/s', $doc, $block);
+    $example = eval('?>' . $block[1]);
+
+    foreach ($example as $key => $value) {
+        expect($config)->toHaveKey($key);
+
+        if (is_array($value) && !array_is_list($value)) {
+            expect(array_keys($value))->toBe(array_keys($config[$key]));
+        }
+    }
+
+    foreach (array_keys(array_filter($config, static fn ($v) => is_array($v) && !array_is_list($v))) as $section) {
+        expect($doc)->toContain('`' . $section . '`');
+    }
+});
