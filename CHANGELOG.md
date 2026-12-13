@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added: Manager icon constants `MODULE_ICON` (Tabler, for 3.6) and `MODULE_ICON_FALLBACK` (Font Awesome 5, for 3.5).
 - Changed: the package switch is `enabled` (`AVOUCHER_ENABLED`, was `enable` / `AVOUCHER_ENABLE`). Off, aVoucher registers nothing in the core
   (consumers, payment source and method, promo bridge, snippets, routes, commands, MCP tools) except the data subject
   listener and `avoucher:recipient:erase`.
