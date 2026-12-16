@@ -73,7 +73,7 @@ balance, or to find out a full code: there is no tool for that, by design.
 
 1. `avoucher.giftcards` `{"order": "1001"}`. No cards: the order is not paid in
    full yet (cards wait for full payment) or sold no gift card; check with aFina
-   (`afina.deliveries` `{"order": "1001"}`).
+   (`afina.delivery.list` `{"order": "1001"}`).
 2. Cards exist and `mailed: false`, or the customer lost the email:
    `avoucher.giftcard.resend` `{"order": "1001", "reason": "customer did not get the email"}`.
 3. Tell the owner how many cards were emailed (`emailed`). The codes are also on
