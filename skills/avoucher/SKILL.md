@@ -2,7 +2,7 @@
 name: avoucher
 description: Looks after an Evolution CMS shop's gift cards and promo codes through aVoucher eMCP tools. Use when a customer did not get a gift card code, asks about a card's balance, or the owner wants to start, check or stop a promo code campaign. Do NOT use for editing orders, refunds of card payments or reading full codes.
 version: "1.0.0"
-license: GPL-3.0-or-later
+license: MIT
 compatibility: Evolution CMS 3.5.9+ with evolution-cms/emcp, elcreator/afina and elcreator/avoucher installed; an MCP client connected to the site's eMCP server
 metadata:
   tags:
