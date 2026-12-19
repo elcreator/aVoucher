@@ -211,7 +211,7 @@ it('boots on a bare container without sCommerce and loads no class of the bridge
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/no-scommerce.php')) . ' 2>&1', $out, $code);
 
     expect($code)->toBe(0)
-        ->and(json_decode(implode("\n", $out), true))->toBe(['declared' => [], 'supported' => false, 'promo' => false, 'snippets' => ['aVoucherCodes', 'aVoucherPromo', 'aVoucherGiftCard']]);
+        ->and(json_decode(implode("\n", $out), true))->toBe(['declared' => [], 'supported' => false, 'promo' => false, 'snippets' => ['aVoucherCodes', 'aVoucherPromo', 'aVoucherOrderPay', 'aVoucherGiftCard']]);
 });
 
 it('wires the gift card and promo bridges only on PHP 8.4 with sCommerce present', function () {

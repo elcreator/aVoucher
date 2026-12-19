@@ -45,6 +45,13 @@ return [
     'giftcard_order_not_found' => 'The order could not be found.',
     'giftcard_nothing_due' => 'Nothing is due on this order.',
     'giftcard_payment_request_invalid' => 'The payment request is invalid.',
+    'order_pay_due' => 'Still to pay: :amount :currency',
+    'order_pay_with' => 'Pay :amount :currency with :method',
+    'order_pay_done' => 'Your payment method has been recorded.',
+    'order_pay_giftcard_done' => ':amount :currency has been paid with your gift card.',
+    'order_pay_method_unavailable' => 'This payment method cannot be used for this order.',
+    'order_pay_in_progress' => 'Your earlier payment is on its way. Please wait until it arrives before you pay again.',
+    'order_pay_failed' => 'The payment could not be started. Please try again.',
     'giftcard_payment_failed' => 'The gift card payment failed. Your card was not charged; please try again.',
 
     'promo_field' => 'Promo code',

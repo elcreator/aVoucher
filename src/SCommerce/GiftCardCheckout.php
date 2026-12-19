@@ -38,6 +38,8 @@ final class GiftCardCheckout
     /** Ledger provider of live card payments written before 0.4.0; their refunds keep it. */
     public const LEGACY_LIVE_PROVIDER = 'giftcard';
     public const ORDER_SOURCE = 'scommerce';
+    /** aVoucher's own pay link for a code entered on an order's pay page, below the site URL. */
+    public const PAY_PATH = 'avoucher/order/giftcard';
 
     public const REQUIRED = 'GIFTCARD_REQUIRED';
     public const ORDER_NOT_FOUND = 'GIFTCARD_ORDER_NOT_FOUND';
@@ -55,6 +57,7 @@ final class GiftCardCheckout
         private RedeemSettings $settings,
         private LoggerInterface $logger,
         private InternalPayments $payments,
+        private PayableOrders $payable,
     ) {
     }
 
@@ -115,7 +118,7 @@ final class GiftCardCheckout
     /**
      * What the pay button needs: the order identifier while something is due, else null.
      *
-     * @return array{identifier: string, amount: string, currency: string}|null
+     * @return array{identifier: string, amount: string, currency: string, own_link: bool}|null
      */
     public function button(int|string|array $data): ?array
     {
@@ -124,10 +127,13 @@ final class GiftCardCheckout
         }
 
         $order = is_int($data) ? $this->open($this->orders()->whereKey($data)->first()) : $this->order(is_array($data) ? $data : ['identifier' => $data]);
-        $request = $order === null ? null : $this->request($order, is_array($data) ? $data : []);
+        $mine = $order !== null && (!$this->payable->savedMethodOnly() || $this->payable->mine($order));
+        $request = $mine ? $this->request($order, is_array($data) ? $data : []) : null;
 
         return is_array($request)
-            ? ['identifier' => (string) $order->getAttribute('identifier'), 'amount' => (new Money($request['minor'], $request['currency']))->toDecimalString(), 'currency' => $request['currency']]
+            ? ['identifier' => (string) $order->getAttribute('identifier'), 'amount' => (new Money($request['minor'], $request['currency']))->toDecimalString(), 'currency' => $request['currency'],
+                // sCommerce after 1.4.2 drops the code sent to its pay link and takes only the order's saved method there.
+                'own_link' => $this->payable->savedMethodOnly()]
             : null;
     }
 
@@ -183,12 +189,22 @@ final class GiftCardCheckout
             }
 
             $due = null;
+            $onItsWay = false;
 
             try {
-                $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due): ?Capture {
+                $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due, &$onItsWay): ?Capture {
                     // The order row first, then the card's: concurrent payments of one order queue
-                    // here and each debits at most what the order still owes after the others.
-                    $due = min($left, $this->owed($order));
+                    // here and each debits at most what the order still owes after the others, and what
+                    // none of them has reserved since the request.
+                    $locked = $this->payable->lock($order);
+                    $due = $locked === null ? 0 : min($left, $this->payable->receivableMinor($locked));
+                    $onItsWay = $due <= 0 && $locked !== null && $this->payable->dueMinor($locked) > 0;
+
+                    // Asked again here: the customer may have submitted an earlier payment since the request.
+                    if ($due > 0 && $this->payable->savedMethodOnly() && $this->payable->moneyOnItsWay($locked)) {
+                        $onItsWay = true;
+                        $due = 0;
+                    }
 
                     return $due <= 0 ? null : $this->balance->capture($hold->uuid, $due, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],
                         fn (Capture $capture) => $this->record($order, $capture, $environment));
@@ -201,10 +217,10 @@ final class GiftCardCheckout
             }
 
             if ($due <= 0) {
-                // Paid meanwhile (another card, method or tab): nothing more is taken.
+                // Paid, or its money is on the way, meanwhile (another card, method or tab): nothing more is taken.
                 $this->balance->release($hold->uuid);
                 $left = 0;
-                $refusal ??= self::NOTHING_DUE;
+                $refusal ??= $onItsWay ? OrderPay::IN_PROGRESS : self::NOTHING_DUE;
                 continue;
             }
 
@@ -223,7 +239,7 @@ final class GiftCardCheckout
         }
 
         try {
-            $outstanding = (new PaymentFlow())->summary($order)->outstandingMinor();
+            $outstanding = PayableOrders::collectible((new PaymentFlow())->summary($order));
         } catch (\Throwable) {
             $outstanding = max(0, $left);
         }
@@ -278,14 +294,6 @@ final class GiftCardCheckout
         ));
     }
 
-    /** Locks the order row and returns what it still owes by the ledger; 0 when it is gone or deleted. */
-    private function owed(Model $order): int
-    {
-        $locked = $this->open($this->orders()->whereKey($order->getKey())->lockForUpdate()->first());
-
-        return $locked === null ? 0 : (new PaymentFlow())->summary($locked)->outstandingMinor();
-    }
-
     /**
      * The request sCommerce computed (checkout with a schedule, pay links), or the same
      * computation when it passed none: the next installment or the unpaid rest.
@@ -296,6 +304,10 @@ final class GiftCardCheckout
     {
         $currency = strtoupper((string) $order->getAttribute('currency'));
         $request = $data['payment_request'] ?? null;
+
+        if ($this->payable->savedMethodOnly() && $this->payable->dueMinor($order) <= 0) {
+            return self::NOTHING_DUE;
+        }
 
         if ($request === null) {
             $installment = PaymentSchedule::nextPayment($order, (new PaymentFlow())->summary($order));

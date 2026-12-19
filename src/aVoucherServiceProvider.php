@@ -47,12 +47,15 @@ use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
 use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
+use Elcreator\aVoucher\SCommerce\OrderPay;
 use Elcreator\aVoucher\SCommerce\PromoBridge;
 use Elcreator\aVoucher\Storefront\CodesSnippet;
 use Elcreator\aVoucher\Storefront\GiftCardController;
 use Elcreator\aVoucher\Storefront\GiftCardSnippet;
 use Elcreator\aVoucher\Storefront\GuestLinkController;
 use Elcreator\aVoucher\Storefront\PromoController;
+use Elcreator\aVoucher\Storefront\OrderPayController;
+use Elcreator\aVoucher\Storefront\OrderPaySnippet;
 use Elcreator\aVoucher\Storefront\PromoSnippet;
 use Elcreator\aVoucher\Storefront\Storefront;
 use EvolutionCMS\ServiceProvider;
@@ -175,6 +178,20 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->app->bind(GiftCardSnippet::class, static fn ($app) => new GiftCardSnippet(
             $app->make(GiftCardRedeemer::class),
             $app->make(ViewFactory::class),
+            static fn (): string => (string) evo()->getConfig('site_url', '/'),
+            static function (): string {
+                try {
+                    return function_exists('csrf_token') ? (string) csrf_token() : '';
+                } catch (\Throwable) {
+                    return '';
+                }
+            },
+        ));
+        $this->app->bind(OrderPayController::class, static fn ($app) => new OrderPayController($app->bound(OrderPay::class) ? $app->make(OrderPay::class) : null));
+        $this->app->bind(OrderPaySnippet::class, static fn ($app) => new OrderPaySnippet(
+            $app->bound(OrderPay::class) ? $app->make(OrderPay::class) : null,
+            $app->make(ViewFactory::class),
+            static fn (): mixed => request()->input('order'),
             static fn (): string => (string) evo()->getConfig('site_url', '/'),
             static function (): string {
                 try {
@@ -426,6 +443,18 @@ class aVoucherServiceProvider extends ServiceProvider
             } catch (\Throwable $e) {
                 if ($app->bound(LoggerInterface::class)) {
                     $app->make(LoggerInterface::class)->warning('aVoucher: the promo code snippet failed with ' . $e::class);
+                }
+
+                return '';
+            }
+        }, '');
+
+        evo()->addSnippet('aVoucherOrderPay', static function ($params = []) use ($app): string {
+            try {
+                return $app->make(OrderPaySnippet::class)(is_array($params) ? $params : []);
+            } catch (\Throwable $e) {
+                if ($app->bound(LoggerInterface::class)) {
+                    $app->make(LoggerInterface::class)->warning('aVoucher: the order pay snippet failed with ' . $e::class);
                 }
 
                 return '';

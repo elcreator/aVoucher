@@ -92,7 +92,7 @@ See [Paying with a gift card](paying-with-gift-cards.md).
 | `redeem.attempts.ip.max` | none | int, `20` | Failed code entries per IP address before every entry is refused. |
 | `redeem.attempts.ip.minutes` | none | int, `60` | Length of the sliding window of the IP limit. See [Brute-force protection](paying-with-gift-cards.md#brute-force-protection). |
 | `redeem.credit_on_cancel` | none | bool, `true` | Credit the gift card payments of an sCommerce order back onto the cards when the order is cancelled. See [Refunds](paying-with-gift-cards.md#refunds). |
-| `redeem.rest_url` | `AVOUCHER_REST_URL` | string, empty | Optional page to pay the rest when the cards do not cover the order. `{order}` is the order identifier. |
+| `redeem.rest_url` | `AVOUCHER_REST_URL` | string, empty | Optional page to pay the rest when the cards do not cover the order. `{order}` is the order identifier. Put `[!aVoucherOrderPay!]` on it. |
 
 ## Promo codes
 
@@ -118,6 +118,7 @@ See [AI agents (MCP)](mcp.md).
 | Where | What |
 | --- | --- |
 | Snippet `[!aVoucherCodes? &for=`account`!]` | `&for` is `thankyou` (default) or `account`. The snippets `[!aVoucherGiftCard!]` and `[!aVoucherPromo!]` take no parameters. |
+| Snippet `[!aVoucherOrderPay? &order=`<identifier>`!]` | Pays a placed order or its rest. `&order` defaults to the request field `order`. See [Paying a placed order](paying-with-gift-cards.md#paying-a-placed-order). |
 | sCommerce payment methods | The method row `giftcard` is created by `php artisan avoucher:giftcards:payment-method`. Switching it off in the sCommerce admin has the same effect as `redeem.enabled = false`. |
 | Scheduler | Run `php artisan avoucher:giftcards:release-holds`, for example every 5 minutes. |
 | Permissions | None of its own. The console and MCP tools use aFina's `afina_view` and `afina_manage`. |

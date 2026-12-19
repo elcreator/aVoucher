@@ -26,8 +26,9 @@ so send the CSRF token. Scripts get JSON with `Accept: application/json`; plain 
 A valid code **holds** the card's available balance for this session. The session keeps only the hold id, never the code.
 The customer then chooses **Gift card** as the payment method, and sCommerce calls the method when the order is placed.
 
-On an order's pay page, the method's `payButton()` renders a code field that posts to the sCommerce pay link
-(`sCommerce.payOrder`) with `giftcard_code`. That works the same way.
+On an order's pay page, the method's `payButton()` renders a code field with `giftcard_code`. With sCommerce 1.4.2 it
+posts to the sCommerce pay link (`sCommerce.payOrder`), with a later sCommerce to aVoucher's own link; see
+[Paying a placed order](#paying-a-placed-order). That works the same way.
 
 The code is not a checkout field of sCommerce, for these reasons:
 
@@ -44,14 +45,69 @@ The aVoucher field is the single place where a code is accepted, and the single 
 - **Full payment.** The cards cover the amount due, and the order is paid without a gateway.
 - **Partial payment.** The cards pay what they hold. The method returns `success` with
   `payment_info.giftcard.outstanding`, plus `redirectTo` when `rest_url` is set. The customer pays the rest with another
-  method through its pay link or pay button, for example aFina's sCommerce methods. sCommerce asks that method only for
-  the unpaid rest. Show the pay buttons for orders with something outstanding on the thank-you page.
+  method, for example one of aFina's sCommerce methods, which is asked only for the unpaid rest. Put
+  `[!aVoucherOrderPay!]` on the thank-you page or the `rest_url` page, see [Paying a placed order](#paying-a-placed-order).
 - **Several cards.** Up to `redeem.max_cards` (3) cards can be combined. A card the order did not need is freed again.
 - **Payment schedules.** The method honours `payment_request` (it implements the installment marker), so it pays only the
   installment that is due.
 
 The amount always comes from the server: `payment_request`, else the unpaid rest from the ledger. The method result,
 which sCommerce merges into `payment_info`, carries redemption ids, `****-WP4C` and amounts only.
+
+## Paying a placed order
+
+Put the snippet on the page where a customer pays a placed order or the rest of it, uncached:
+
+```
+[!aVoucherOrderPay!]                              the order in the request field `order`, e.g. ?order=<identifier>
+[!aVoucherOrderPay? &order=`<identifier>`!]       the order the template names
+```
+
+It shows what is due, the gift card form and one button per online method that can take the amount, or nothing when
+nothing is due. Override the markup in `views/vendor/aVoucher/orderpay.blade.php`. It also shows the one-time answer of a
+pay link (`$_SESSION['payOrderResponse']`), so do not show that in the template as well.
+
+**Why not the buttons of the methods.** The sCommerce pay link changed after 1.4.2:
+
+| | sCommerce 1.4.2 | After 1.4.2 |
+| --- | --- | --- |
+| Method | any active one | only the one saved in the order, else "nothing due" (409) |
+| Fields of the request | passed to the method | dropped, so a gift card code is lost |
+| Cancelled, returned, refunded or disputed order | not checked | nothing is collected |
+| Order of an account | anyone with the identifier | only its customer |
+
+A button that posts another method than the order's own to the sCommerce pay link therefore stops working after the
+update. Post to aVoucher's links instead; they work with both versions:
+
+| Link | Fields | What it does |
+| --- | --- | --- |
+| `POST /avoucher/order/giftcard` | `order`, `giftcard_code` | Debits the card, or the cards already entered. The method saved in the order stays, so the rest can be paid with it through the sCommerce link too. |
+| `POST /avoucher/order/pay` | `order`, `payment_method` (the method key, e.g. `afina_<connection>_card`) | Saves the method in the order, then runs the sCommerce pay link. With 1.4.2 the request goes straight to that link and the order is not changed. |
+
+Send the CSRF token as `_token`; sCommerce after 1.4.2 checks it and so do these links. The answer is the one of the
+sCommerce pay link: JSON with `Accept: application/json`, else a redirect to the payment page (`redirectTo`) or back.
+
+With sCommerce after 1.4.2 these rules apply:
+
+- **Who and what.** The order is found by its identifier only, and an account order only for its logged-in customer.
+  Nothing is collected where sCommerce itself would collect nothing.
+- **Under the order lock.** The method is changed, and a card is debited, only after the order was locked and read again.
+  An order paid or cancelled meanwhile takes nothing: its method stays and the card is free again.
+- **Which method.** Only an active one that takes the order (currency included), and once part of the order is paid or it
+  has a schedule, only one that honours `payment_request`. Cash and bank transfer are not offered: they open no payment.
+- **What changes.** Only `payment_info.method`. The schedule and everything earlier attempts stored stay. The provider is
+  called after the change is committed. If the payment is refused, the order gets its earlier method back, or the method of
+  another attempt that opened its payment or still runs. The new method stays when an aFina payment of the order was opened
+  meanwhile, or when its outcome is unknown (the provider did not answer). While a payment is being opened
+  `payment_info.avoucher_switch` notes the running attempts; one left over after a crash refuses nothing.
+- **A payment begun before.** aFina's rules apply. A payment page the customer only opened is left as it is and does not
+  stop another method; if its money arrives after all, aFina records it and reports the overpayment. A payment the
+  customer finished whose money is on its way (a submitted SEPA debit) is never replaced: both links refuse with
+  `ORDER_PAY_IN_PROGRESS` until it arrives or fails. Before each card is debited this is checked again under the order
+  lock, also when the order is paid through the sCommerce pay link or at checkout; the card is then free again.
+  Money another payment has authorized or begun in the sCommerce ledger is left out too, with every sCommerce version.
+- **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
+  A second gift card click finds nothing due, or pays only what is still due.
 
 ## aFina Finance
 
@@ -127,7 +183,8 @@ by checkouts in progress). Its available balance is the difference.
   transactions the card row is also locked (`SELECT … FOR UPDATE`).
 - **Never more than the order owes.** Each card's debit runs in a transaction that first locks the order row, then the
   card row (always in that order, so payments do not deadlock), and reads again what the order still owes from the
-  ledger. The card pays at most that, whatever the request said. Two tabs paying one order with different cards
+  ledger; with sCommerce after 1.4.2, what may still be collected, so a closed or cancelled order takes nothing. The card
+  pays at most that, whatever the request said. Two tabs paying one order with different cards
   therefore pay it once: the second card pays nothing, its hold is released, and the method answers
   `GIFTCARD_NOTHING_DUE`. The same holds when another method paid part of the order after the request was made.
 - **Card checks at capture.** A card voided or expired during checkout pays nothing, and its hold is released.
