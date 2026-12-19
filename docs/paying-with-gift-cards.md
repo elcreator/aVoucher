@@ -105,6 +105,7 @@ With sCommerce after 1.4.2 these rules apply:
   customer finished whose money is on its way (a submitted SEPA debit) is never replaced: both links refuse with
   `ORDER_PAY_IN_PROGRESS` until it arrives or fails. Before each card is debited this is checked again under the order
   lock, also when the order is paid through the sCommerce pay link or at checkout; the card is then free again.
+  Money another payment has authorized or begun in the sCommerce ledger is left out too, with every sCommerce version.
 - **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
   A second gift card click finds nothing due, or pays only what is still due.
 

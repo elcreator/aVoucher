@@ -502,6 +502,25 @@ it('takes no card money when an earlier payment is submitted between the check a
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
 })->with(['own link', 'sCommerce pay link']);
 
+it('debits only what no other payment reserved between the request and the lock', function (bool $updated, string $status, float $reserved, array $paid, int $balance) {
+    avoucherShopVersion($updated);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('giftcard');
+    avoucherRedeemer()->apply($card['code']);
+    avoucherBeforeLock(fn () => (new PaymentFlow())->record($order, new LedgerEntry('final', $status, $reserved, 'EUR', 'mock-live', 'pi_1')));
+
+    $result = app(GiftCardCheckout::class)->pay(['identifier' => $order->identifier]);
+
+    expect($paid === [] ? $result['error_code'] : $result['giftcard']['paid'])->toBe($paid === [] ? OrderPay::IN_PROGRESS : $paid[0][1])
+        ->and(avoucherPaidRows($order))->toBe($paid)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe($balance)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with('shop')->with([
+    'all authorized' => ['authorized', 80.0, [], 9000],
+    'all pending' => ['pending', 80.0, [], 9000],
+    'a part authorized' => ['authorized', 50.0, [['giftcard-live', '30.00']], 6000],
+]);
+
 it('stops at the next card when an earlier payment is submitted after the first one was debited', function () {
     avoucherShopVersion(true);
     $cards = [avoucherCard(2000), avoucherCard(5000)];

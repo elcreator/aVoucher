@@ -83,6 +83,14 @@ final class PayableOrders
             : self::collectible($summary);
     }
 
+    /** What a new payment may take: dueMinor() without the money other payments have authorized or begun in the ledger. */
+    public function receivableMinor(Model $order): int
+    {
+        $summary = (new PaymentFlow())->summary($order);
+
+        return max(0, $this->dueMinor($order) - $summary->authorizedMinor - $summary->pendingMinor);
+    }
+
     /** sCommerce after 1.4.2 collects nothing for a closed order; 1.4.2 knows only the open balance. */
     public static function collectible(PaymentSummary $summary): int
     {
