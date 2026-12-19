@@ -59,6 +59,11 @@ final class OrderPay
 
         $result = ($this->scope)(fn (): array => $this->checkout->pay(['order' => $identifier, 'giftcard_code' => $code]));
 
+        // Submitted after the check above: the capture found it under the order lock.
+        if (($result['error_code'] ?? null) === self::IN_PROGRESS) {
+            return self::refusal(self::IN_PROGRESS, 409);
+        }
+
         return ($result['success'] ?? false) === true
             ? $result + ['message' => (string) __('aVoucher::global.order_pay_giftcard_done', ['amount' => $result['giftcard']['paid'], 'currency' => $result['giftcard']['currency']])]
             : $result;

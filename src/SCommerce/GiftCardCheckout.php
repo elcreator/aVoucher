@@ -189,12 +189,20 @@ final class GiftCardCheckout
             }
 
             $due = null;
+            $onItsWay = false;
 
             try {
-                $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due): ?Capture {
+                $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due, &$onItsWay): ?Capture {
                     // The order row first, then the card's: concurrent payments of one order queue
                     // here and each debits at most what the order still owes after the others.
-                    $due = min($left, $this->owed($order));
+                    $locked = $this->payable->lock($order);
+                    $due = $locked === null ? 0 : min($left, $this->payable->dueMinor($locked));
+
+                    // Asked again here: the customer may have submitted an earlier payment since the request.
+                    if ($due > 0 && $this->payable->savedMethodOnly() && $this->payable->moneyOnItsWay($locked)) {
+                        $onItsWay = true;
+                        $due = 0;
+                    }
 
                     return $due <= 0 ? null : $this->balance->capture($hold->uuid, $due, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],
                         fn (Capture $capture) => $this->record($order, $capture, $environment));
@@ -207,10 +215,10 @@ final class GiftCardCheckout
             }
 
             if ($due <= 0) {
-                // Paid meanwhile (another card, method or tab): nothing more is taken.
+                // Paid, or its money is on the way, meanwhile (another card, method or tab): nothing more is taken.
                 $this->balance->release($hold->uuid);
                 $left = 0;
-                $refusal ??= self::NOTHING_DUE;
+                $refusal ??= $onItsWay ? OrderPay::IN_PROGRESS : self::NOTHING_DUE;
                 continue;
             }
 
@@ -282,14 +290,6 @@ final class GiftCardCheckout
             ['environment' => $environment, 'card' => CodeVault::mask($capture->last4), 'issuer' => $capture->issuer, 'source' => 'avoucher',
                 'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME],
         ));
-    }
-
-    /** Locks the order row and returns what may still be collected for it; 0 when it is gone, deleted or (after 1.4.2) closed. */
-    private function owed(Model $order): int
-    {
-        $locked = $this->payable->lock($order);
-
-        return $locked === null ? 0 : $this->payable->dueMinor($locked);
     }
 
     /**

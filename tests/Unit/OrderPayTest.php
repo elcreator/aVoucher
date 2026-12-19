@@ -358,6 +358,46 @@ it('leaves an opened payment page of another method alone, but waits for money o
         ->and(app(OrderPaySnippet::class)(['order' => $submitted->identifier]))->toContain('Your earlier payment is on its way.')->not->toContain('<form');
 });
 
+it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link) {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('giftcard');
+    $attempt = avoucherAttempt($order, 'awaiting_customer');
+    avoucherRedeemer()->apply($card['code']);
+    avoucherBeforeLock(fn () => DB::table('afina_payments')->where('uuid', $attempt)->update(['pending_stage' => 'processing']));
+
+    // The order's own method pays through the sCommerce pay link, which never asks aVoucher's link.
+    $result = $link === 'own link' ? app(OrderPay::class)->giftCard($order->identifier, null) : app(sCheckout::class)->payOrder('giftcard', ['order' => $order->identifier]);
+
+    expect($result)->toMatchArray(['success' => false, 'error_code' => OrderPay::IN_PROGRESS] + ($link === 'own link' ? ['code' => 409] : []))
+        ->and(DB::table('afina_payments')->where('uuid', $attempt)->value('pending_stage'))->toBe('processing')
+        ->and(avoucherPaidRows($order))->toBe([])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        // The card is free for another order.
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with(['own link', 'sCommerce pay link']);
+
+it('stops at the next card when an earlier payment is submitted after the first one was debited', function () {
+    avoucherShopVersion(true);
+    $cards = [avoucherCard(2000), avoucherCard(5000)];
+    $order = avoucherPlaced('giftcard');
+    $attempt = avoucherAttempt($order, 'awaiting_customer');
+    array_map(fn (array $card) => avoucherRedeemer()->apply($card['code']), $cards);
+    DB::listen(function ($query) use ($attempt): void {
+        if (str_starts_with($query->sql, 'insert into "s_order_payments"')) {
+            DB::table('afina_payments')->where('uuid', $attempt)->update(['pending_stage' => 'processing']);
+        }
+    });
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, null);
+
+    expect($result['success'])->toBeTrue()
+        ->and($result['giftcard']['paid'])->toBe('20.00')
+        ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '20.00']])
+        ->and(avoucherCardRow($cards[1]['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherCardRow($cards[1]['id'])->held_minor)->toBe(0);
+});
+
 it('collects nothing twice while another method has the money reserved', function () {
     avoucherShopVersion(true);
     $order = avoucherPlaced('gate_card');
