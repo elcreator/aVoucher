@@ -411,6 +411,24 @@ it('answers scripts with JSON and forms with a redirect and a one-time message',
         ->and(app(OrderPaySnippet::class)(['order' => $order->identifier]))->not->toContain('cannot be used');
 });
 
+it('takes no gift card for a placed order while the method is off', function (string $how) {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('gate_card');
+
+    if ($how === 'row') {
+        sPaymentMethod::query()->where('name', 'giftcard')->update(['active' => false]);
+    } else {
+        $this->app['config']->set('cms.settings.aVoucher.redeem.enabled', false);
+        $this->app->forgetInstance(Elcreator\aVoucher\Redemption\RedeemSettings::class);
+        $this->app->forgetInstance(Elcreator\aVoucher\Redemption\GiftCardRedeemer::class);
+    }
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, $card['code'])['error_code'])->toBe(OrderPay::METHOD_UNAVAILABLE)
+        ->and(app(OrderPaySnippet::class)(['order' => $order->identifier]))->not->toContain('giftcard_code')->toContain('value="gate_card"')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with(['setting' => ['setting'], 'inactive method row' => ['row']]);
+
 it('is a 404 without the sCommerce bridge', function () {
     expect(app(OrderPayController::class)->other(avoucherPayRequest(['order' => 'x', 'payment_method' => 'gate_card']))->getStatusCode())->toBe(404)
         ->and(app(OrderPaySnippet::class)(['order' => 'x']))->toBe('');

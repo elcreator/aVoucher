@@ -242,7 +242,7 @@ final class OrderPay
     {
         $summary = (new PaymentFlow())->summary($order);
 
-        if (!PaymentSchedule::supports($method) && (PaymentSchedule::of($order) !== [] || $summary->allocatedMinor() > 0)) {
+        if (!PaymentSchedule::supports($method) && (PaymentSchedule::of($order) || $summary->allocatedMinor() > 0)) {
             return false;
         }
 
