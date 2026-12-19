@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added: gift card lines whose code goes out by e-mail are declared to aFina as electronic with the reason `gift_card` (`ElectronicReasons`).
+  Not declared: lines that need shipping, or with `delivery.mail` or `gift_cards.enabled` off. An older aFina without the registry works as before.
 - Added: Manager icon constants `MODULE_ICON` (Tabler, for 3.6) and `MODULE_ICON_FALLBACK` (Font Awesome 5, for 3.5).
 - Changed: the package switch is `enabled` (`AVOUCHER_ENABLED`, was `enable` / `AVOUCHER_ENABLE`). Off, aVoucher registers nothing in the core
   (consumers, payment source and method, promo bridge, snippets, routes, commands, MCP tools) except the data subject

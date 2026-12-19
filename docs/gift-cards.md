@@ -129,6 +129,10 @@ path after `/avoucher/codes/`, never the full URL. An edge cache must never cach
 - `guest.blade.php`: the guest page;
 - `mail/giftcards.blade.php`: the email.
 
+### Electronic delivery in aFina
+
+With an aFina that has `ElectronicReasons`, aVoucher declares a gift card line as electronic with the reason `gift_card`. The shop then marks an order of such lines as delivered electronically, and the order shows "gift card code by e-mail". Only a line whose code really goes out by e-mail is declared: it must not need shipping, `delivery.mail` and `gift_cards.enabled` must be on. A card sold with physical goods (`require_virtual` off) is not declared. An older aFina without that class is not an error: nothing is declared and orders behave as before, so aVoucher needs no higher minimum version of aFina.
+
 ## Managers
 
 ```

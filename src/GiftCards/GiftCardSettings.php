@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\GiftCards;
 
+use Elcreator\aFina\Commerce\ElectronicReason;
 use Elcreator\aFina\Commerce\OrderLine;
 
 /**
@@ -71,5 +72,48 @@ final readonly class GiftCardSettings
         }
 
         return false;
+    }
+
+    /** The line is delivered electronically as a gift card only when its code goes out by e-mail. */
+    public function electronicReason(OrderLine $line): ?string
+    {
+        return $this->enabled && $this->mail && !$line->requiresShipping && $this->isGiftCard($line) && $this->refusal($line) === null
+            ? ElectronicReason::GIFT_CARD
+            : null;
+    }
+
+    /**
+     * The line-level reason the issuer refuses a gift card line, as [failure code, message], in the
+     * issuer's order. The currency is checked only when the order's is given.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    public function refusal(OrderLine $line, ?string $orderCurrency = null): ?array
+    {
+        if ($line->productId <= 0) {
+            return [IssueFailure::UNKNOWN_PRODUCT, 'The gift card line names no catalogue product.'];
+        }
+
+        if ($this->requireVirtual && $line->requiresShipping) {
+            return [IssueFailure::NOT_VIRTUAL, 'The gift card product requires shipping; make it a Virtual product.'];
+        }
+
+        if ($orderCurrency !== null && $line->unitPrice->currency !== $orderCurrency) {
+            return [IssueFailure::CURRENCY_MISMATCH, "The line is priced in {$line->unitPrice->currency}, the order in {$orderCurrency}."];
+        }
+
+        if ($line->unitPrice->amount_minor <= 0) {
+            return [IssueFailure::ZERO_AMOUNT, 'The gift card line has no positive unit price.'];
+        }
+
+        if (!preg_match('/^\d{1,9}(\.0+)?$/', $line->quantity) || (int) $line->quantity < 1) {
+            return [IssueFailure::INVALID_QUANTITY, 'A gift card quantity is a whole number of at least 1.'];
+        }
+
+        if ((int) $line->quantity > $this->maxPerLine) {
+            return [IssueFailure::QUANTITY_LIMIT, "The line asks for " . (int) $line->quantity . " cards; at most {$this->maxPerLine} are issued per line."];
+        }
+
+        return null;
     }
 }
