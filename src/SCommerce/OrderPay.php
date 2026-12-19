@@ -6,6 +6,7 @@ use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Psr\Log\LoggerInterface;
+use Seiger\sCommerce\Interfaces\OfflineSettlementPaymentMethodInterface;
 use Seiger\sCommerce\Interfaces\PaymentMethodInterface;
 use Seiger\sCommerce\Models\sPaymentMethod;
 use Seiger\sCommerce\Payment\PaymentFlow;
@@ -83,7 +84,7 @@ final class OrderPay
     }
 
     /**
-     * The methods the rest of an order may be paid with, besides gift cards.
+     * The online methods the rest of an order may be paid with, besides gift cards.
      *
      * @return list<array{key: string, title: string}>
      */
@@ -213,13 +214,15 @@ final class OrderPay
         $locked->save();
     }
 
-    /** An enabled method by its checkout key, as sCommerce registers it; gift cards are debited by giftCard() instead. */
+    /** An enabled online method by its checkout key, as sCommerce registers it; gift cards are debited by giftCard() instead. */
     private function method(string $key): ?PaymentMethodInterface
     {
         $rows = sPaymentMethod::active()->get()->filter(static fn (sPaymentMethod $row): bool => $row->name . $row->identifier === $key);
         $row = $rows->count() === 1 ? $rows->first() : null;
 
-        if ($row === null || $row->name === GiftCardCheckout::NAME || !is_a((string) $row->class, PaymentMethodInterface::class, true)) {
+        // Cash and bank transfer open no payment: the pay link of 1.4.2 fails for them, and a placed order does not become cash on delivery here.
+        if ($row === null || $row->name === GiftCardCheckout::NAME || !is_a((string) $row->class, PaymentMethodInterface::class, true)
+            || is_a((string) $row->class, OfflineSettlementPaymentMethodInterface::class, true)) {
             return null;
         }
 
@@ -260,10 +263,10 @@ final class OrderPay
         return is_array($info) ? $info : [];
     }
 
-    /** sCommerce methods such as cash answer without a message. */
+    /** A method that needs no payment page may answer without a message. */
     private static function done(array $result): array
     {
-        return ($result['success'] ?? false) === true && !is_string($result['message'] ?? null)
+        return ($result['success'] ?? false) === true && !isset($result['message']) && !isset($result['redirectTo'])
             ? $result + ['message' => (string) __('aVoucher::global.order_pay_done')]
             : $result;
     }

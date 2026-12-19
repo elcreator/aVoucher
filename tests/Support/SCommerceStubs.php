@@ -42,6 +42,10 @@ namespace Seiger\sCommerce\Interfaces {
     interface InstallmentPaymentMethodInterface extends PaymentMethodInterface
     {
     }
+
+    interface OfflineSettlementPaymentMethodInterface extends InstallmentPaymentMethodInterface
+    {
+    }
 }
 
 namespace Seiger\sCommerce\Models {

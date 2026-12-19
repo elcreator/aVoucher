@@ -3,14 +3,15 @@
 namespace AvoucherTests\Fake;
 
 use Seiger\sCommerce\Interfaces\InstallmentPaymentMethodInterface;
+use Seiger\sCommerce\Interfaces\OfflineSettlementPaymentMethodInterface;
 use Seiger\sCommerce\Payment\BasePaymentMethod;
 
-/** A method that only takes the whole order and answers true, as sCommerce's cash and bank transfer do. */
+/** A method that only takes the whole order and answers true. */
 class WholeOrderMethod extends BasePaymentMethod
 {
     public function getName(): string
     {
-        return 'cash';
+        return 'whole';
     }
 
     public function getType(): string
@@ -41,6 +42,15 @@ class WholeOrderMethod extends BasePaymentMethod
     public function defineCredentials(): array
     {
         return [];
+    }
+}
+
+/** Settled by the shop later, as sCommerce's cash and bank transfer. */
+class CashMethod extends WholeOrderMethod implements OfflineSettlementPaymentMethodInterface
+{
+    public function getName(): string
+    {
+        return 'cash';
     }
 }
 

@@ -11,6 +11,7 @@ require_once __DIR__ . '/../Support/PayMethods.php';
 
 use AvoucherTests\Fake\FakeOrder;
 use AvoucherTests\Fake\FakeUpdatedOrder;
+use AvoucherTests\Fake\CashMethod;
 use AvoucherTests\Fake\GatewayMethod;
 use AvoucherTests\Fake\WholeOrderMethod;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
@@ -90,7 +91,8 @@ beforeEach(function () {
     });
 
     foreach ([['giftcard', '', GiftCardPaymentMethod::class, true], ['gate', '_card', GatewayMethod::class, true], ['gate', '_bank', GatewayMethod::class, true],
-        ['gate', '_off', GatewayMethod::class, false], ['cash', '', WholeOrderMethod::class, true]] as $position => [$name, $identifier, $class, $active]) {
+        ['gate', '_off', GatewayMethod::class, false], ['whole', '', WholeOrderMethod::class, true],
+        ['cash', '', CashMethod::class, true]] as $position => [$name, $identifier, $class, $active]) {
         sPaymentMethod::query()->create(compact('name', 'identifier', 'class', 'active', 'position') + ['title' => ucfirst($name . $identifier)]);
     }
 });
@@ -309,7 +311,15 @@ it('switches only to an enabled method that can take what is due', function (str
     expect(app(OrderPay::class)->other($method, ['order' => $order->identifier])['error_code'])->toBe(OrderPay::METHOD_UNAVAILABLE)
         ->and(avoucherSavedMethod($order))->toBe('giftcard');
 })->with(['switched off' => ['gate_off', [], false], 'unknown' => ['nope', [], false], 'gift card' => ['giftcard', [], false],
-    'whole orders only' => ['cash', [], true], 'another currency' => ['gate_card', ['currency' => 'USD'], false]]);
+    'whole orders only' => ['whole', [], true], 'cash' => ['cash', [], false], 'another currency' => ['gate_card', ['currency' => 'USD'], false]]);
+
+it('records the choice of a method that answers without a message', function () {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('giftcard');
+
+    expect(app(OrderPay::class)->other('whole', ['order' => $order->identifier]))->toMatchArray(['success' => true, 'message' => 'Your payment method has been recorded.'])
+        ->and(avoucherSavedMethod($order))->toBe('whole');
+});
 
 it('gives the order its method back when the payment is refused', function (array|Throwable $answer, ?string $saved) {
     avoucherShopVersion(true);
@@ -415,7 +425,7 @@ it('shows the gift card form and the methods that can take the rest', function (
     app(OrderPay::class)->giftCard($order->identifier, avoucherCard(5000)['code']);
     $rest = app(OrderPaySnippet::class)(['order' => $order->identifier]);
 
-    expect($keys($whole))->toBe(['gate_card', 'gate_bank', 'cash'])
+    expect($keys($whole))->toBe(['gate_card', 'gate_bank', 'whole'])
         ->and($keys($rest))->toBe(['gate_card', 'gate_bank'])
         ->and($rest)->toContain('Still to pay: 30.00 EUR')->toContain('name="giftcard_code"')->toContain('Pay 30.00 EUR with Gate_card')
         ->toContain('action="https://shop.example.test/avoucher/order/pay"')

@@ -51,6 +51,8 @@ php artisan migrate
    ```
    [!aVoucherGiftCard!]
    ```
+   Put `[!aVoucherOrderPay!]` on the thank-you page, so a customer can
+   [pay the rest](docs/paying-with-gift-cards.md#paying-a-placed-order) with another method.
    Schedule the release command, for example every 5 minutes:
    ```
    php artisan avoucher:giftcards:release-holds
