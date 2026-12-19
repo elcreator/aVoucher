@@ -7,7 +7,8 @@
   the gift card code, so aVoucher has links of its own: `POST /avoucher/order/giftcard` and `POST /avoucher/order/pay`.
   **If your theme shows buttons of several methods for a placed order, replace them with `[!aVoucherOrderPay!]` or post them to
   `/avoucher/order/pay`.** With sCommerce 1.4.2 the old buttons keep working.
-- Fixed: a gift card is no longer debited for an order cancelled, returned, refunded or disputed meanwhile (sCommerce after 1.4.2).
+- Fixed: a gift card is no longer debited for an order cancelled, returned, refunded or disputed meanwhile, nor while an earlier
+  payment of the order is on its way, e.g. a submitted SEPA debit (sCommerce after 1.4.2).
 - Added: the snippet `[!aVoucherOrderPay!]` shows what is due on an order, the gift card form and a button per online method.
 - Added: gift card lines whose code goes out by e-mail are declared to aFina as electronic with the reason `gift_card` (`ElectronicReasons`).
   Not declared: lines that need shipping, or with `delivery.mail` or `gift_cards.enabled` off. An older aFina without the registry works as before.

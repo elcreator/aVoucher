@@ -14,6 +14,7 @@ use AvoucherTests\Fake\FakeUpdatedOrder;
 use AvoucherTests\Fake\CashMethod;
 use AvoucherTests\Fake\GatewayMethod;
 use AvoucherTests\Fake\WholeOrderMethod;
+use Elcreator\aFina\Finance\Payments\PaymentQueries;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
 use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
 use Elcreator\aVoucher\SCommerce\GiftCardPaymentMethod;
@@ -356,6 +357,24 @@ it('leaves an opened payment page of another method alone, but waits for money o
         ->and(avoucherSavedMethod($submitted))->toBe('gate_card')
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
         ->and(app(OrderPaySnippet::class)(['order' => $submitted->identifier]))->toContain('Your earlier payment is on its way.')->not->toContain('<form');
+});
+
+it('finds a submitted payment behind any number of newer attempts', function () {
+    avoucherShopVersion(true);
+    $card = avoucherCard(1000);
+    $order = avoucherPlaced('gate_card');
+    avoucherAttempt($order, 'processing');
+    $newer = (array) DB::table('afina_payments')->where('uuid', avoucherAttempt($order, 'awaiting_customer'))->first();
+    unset($newer['id']);
+
+    // With the one above a full page of the kernel's largest size is newer.
+    foreach (array_chunk(range(2, PaymentQueries::MAX_LIMIT), 25) as $chunk) {
+        DB::table('afina_payments')->insert(array_map(static fn (int $n): array => ['uuid' => 'newer-' . $n, 'create_operation_key' => 'newer-' . $n] + $newer, $chunk));
+    }
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, $card['code'])['error_code'])->toBe(OrderPay::IN_PROGRESS)
+        ->and(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['error_code'])->toBe(OrderPay::IN_PROGRESS)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000);
 });
 
 it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link) {

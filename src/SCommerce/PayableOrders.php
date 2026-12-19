@@ -95,8 +95,19 @@ final class PayableOrders
      */
     public function moneyOnItsWay(Model $order): bool
     {
-        $pending = array_filter($this->payments->forOrder((string) $order->getKey(), GiftCardCheckout::environment($order), GiftCardCheckout::ORDER_SOURCE),
-            static fn ($payment): bool => $payment->status === PaymentStatus::PENDING);
+        $pending = [];
+
+        // Newest first, so an attempt opened meanwhile can only repeat a payment on the next page, never hide one.
+        for ($offset = 0; ; $offset += PaymentQueries::MAX_LIMIT) {
+            $page = $this->payments->forOrder((string) $order->getKey(), GiftCardCheckout::environment($order), GiftCardCheckout::ORDER_SOURCE,
+                limit: PaymentQueries::MAX_LIMIT, offset: $offset);
+            array_push($pending, ...array_filter($page, static fn ($payment): bool => $payment->status === PaymentStatus::PENDING));
+
+            if (count($page) < PaymentQueries::MAX_LIMIT) {
+                break;
+            }
+        }
+
         $ids = array_map(static fn ($payment): string => $payment->id, $pending);
 
         foreach (array_unique(array_map(static fn ($payment): string => $payment->connectionId, $pending)) as $connection) {
