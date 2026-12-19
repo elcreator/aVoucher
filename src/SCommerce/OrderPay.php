@@ -1,0 +1,276 @@
+<?php
+
+namespace Elcreator\aVoucher\SCommerce;
+
+use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Psr\Log\LoggerInterface;
+use Seiger\sCommerce\Interfaces\PaymentMethodInterface;
+use Seiger\sCommerce\Models\sPaymentMethod;
+use Seiger\sCommerce\Payment\PaymentFlow;
+use Seiger\sCommerce\Payment\PaymentSchedule;
+
+/**
+ * Paying a placed order with a gift card, and its rest with another method than the order's own.
+ *
+ * The pay link of sCommerce after 1.4.2 takes only the method saved in the order and passes no
+ * field of the request on, so neither works through it. A gift card is debited here and leaves the
+ * saved method alone. For another method the saved one is changed under the order lock, then
+ * sCommerce's own pay link code runs with all its checks. sCommerce 1.4.2 takes any method: there
+ * the request goes straight to it and the order is not touched.
+ */
+final class OrderPay
+{
+    public const METHOD_UNAVAILABLE = 'ORDER_PAY_METHOD_UNAVAILABLE';
+    public const IN_PROGRESS = 'ORDER_PAY_IN_PROGRESS';
+    public const FAILED = 'ORDER_PAY_FAILED';
+
+    /**
+     * @param \Closure(string, array<string, mixed>): array<string, mixed> $payOrder sCheckout::payOrder()
+     * @param \Closure(\Closure): array<string, mixed> $scope runs the work as one storefront change for sCommerce's order events
+     */
+    public function __construct(
+        private PayableOrders $orders,
+        private GiftCardCheckout $checkout,
+        private LoggerInterface $logger,
+        private \Closure $payOrder,
+        private \Closure $scope,
+    ) {
+    }
+
+    /** @return array<string, mixed> the answer of the gift card method */
+    public function giftCard(mixed $identifier, #[\SensitiveParameter] mixed $code): array
+    {
+        if (!(new GiftCardPaymentMethod(''))->isActive()) {
+            return self::refusal(self::METHOD_UNAVAILABLE);
+        }
+
+        $order = $this->orders->find($identifier);
+
+        if ($order === null) {
+            return self::refusal(GiftCardCheckout::ORDER_NOT_FOUND, 404);
+        }
+
+        if ($this->orders->savedMethodOnly() && $this->orders->moneyOnItsWay($order)) {
+            return self::refusal(self::IN_PROGRESS, 409);
+        }
+
+        $result = ($this->scope)(fn (): array => $this->checkout->pay(['order' => $identifier, 'giftcard_code' => $code]));
+
+        return ($result['success'] ?? false) === true
+            ? $result + ['message' => (string) __('aVoucher::global.order_pay_giftcard_done', ['amount' => $result['giftcard']['paid'], 'currency' => $result['giftcard']['currency']])]
+            : $result;
+    }
+
+    /**
+     * @param array<string, mixed> $data the request: `order`, and whatever sCommerce 1.4.2 hands to the method
+     * @return array<string, mixed> the answer of the sCommerce pay link
+     */
+    public function other(mixed $method, array $data): array
+    {
+        if (!is_string($method) || $method === '') {
+            return self::refusal(self::METHOD_UNAVAILABLE);
+        }
+
+        if (!$this->orders->savedMethodOnly()) {
+            return self::done($this->pay($method, $data));
+        }
+
+        $order = $this->orders->find($data['order'] ?? null);
+
+        return $order === null ? self::refusal(GiftCardCheckout::ORDER_NOT_FOUND, 404) : self::done(($this->scope)(fn (): array => $this->switchAndPay($order, $method)));
+    }
+
+    /**
+     * The methods the rest of an order may be paid with, besides gift cards.
+     *
+     * @return list<array{key: string, title: string}>
+     */
+    public function methods(Model $order): array
+    {
+        $methods = [];
+
+        foreach (sPaymentMethod::active()->orderBy('position')->get() as $row) {
+            $method = $this->method($row->name . $row->identifier);
+
+            if ($method !== null && $this->accepts($method, $order)) {
+                $title = trim($method->getTitle());
+                $methods[] = ['key' => $method->getIdentifier(), 'title' => $title === '' ? $method->getName() : $title];
+            }
+        }
+
+        return $methods;
+    }
+
+    /**
+     * What the pay page shows for an order; null when it is unknown, another customer's or nothing is due.
+     *
+     * @return array{order: Model, in_progress: bool, amount: string, currency: string}|null
+     */
+    public function due(mixed $identifier): ?array
+    {
+        $order = $this->orders->find($identifier);
+
+        if ($order === null || $this->orders->dueMinor($order) <= 0) {
+            return null;
+        }
+
+        $installment = PaymentSchedule::nextPayment($order, (new PaymentFlow())->summary($order));
+
+        if ($installment === null || !PaymentSchedule::isDue($installment, $order)) {
+            return null;
+        }
+
+        $request = PaymentSchedule::paymentRequest($order, $installment);
+        $currency = (string) $request['currency'];
+
+        return ['order' => $order, 'in_progress' => $this->orders->savedMethodOnly() && $this->orders->moneyOnItsWay($order),
+            'amount' => SCommerceLedger::money($request['amount'], $currency)->toDecimalString(), 'currency' => $currency];
+    }
+
+    /** @return array<string, mixed> */
+    private function switchAndPay(Model $order, string $key): array
+    {
+        // Everything is read again under the order lock: it may have been paid or cancelled since the request.
+        $switch = DB::transaction(function () use ($order, $key): array {
+            $locked = $this->orders->lock($order);
+
+            if ($locked === null || $this->orders->dueMinor($locked) <= 0) {
+                return self::refusal(GiftCardCheckout::NOTHING_DUE, 409);
+            }
+
+            if ($this->orders->moneyOnItsWay($locked)) {
+                return self::refusal(self::IN_PROGRESS, 409);
+            }
+
+            $method = $this->method($key);
+
+            if ($method === null || !$this->accepts($method, $locked)) {
+                return self::refusal(self::METHOD_UNAVAILABLE);
+            }
+
+            $info = self::info($locked);
+            $saved = $info['method'] ?? null;
+
+            if ($saved !== $key) {
+                $this->save($locked, $key);
+                $this->logger->info('aVoucher changed the payment method of a sCommerce order its customer pays.', [
+                    'order' => (string) $locked->getKey(), 'from' => $saved, 'to' => $key]);
+            }
+
+            return ['success' => true, 'changed' => $saved !== $key, 'saved' => $saved];
+        });
+
+        if (!$switch['success']) {
+            return $switch;
+        }
+
+        // After the commit: the method may reserve the payment in a transaction of its own and call its provider.
+        $result = $this->pay($key, ['order' => (string) $order->getAttribute('identifier')]);
+
+        if ($switch['changed'] && ($result['success'] ?? false) !== true) {
+            $this->restore($order, $key, is_string($switch['saved']) ? $switch['saved'] : null);
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, mixed> */
+    private function pay(string $key, array $data): array
+    {
+        try {
+            return ($this->payOrder)($key, $data);
+        } catch (\Throwable $e) {
+            $this->logger->warning('aVoucher could not open the payment of a sCommerce order.', ['method' => $key, 'exception' => $e::class]);
+
+            return self::refusal(self::FAILED);
+        }
+    }
+
+    /** A refused payment leaves the order with the method it had, e.g. cash on delivery. */
+    private function restore(Model $order, string $key, ?string $saved): void
+    {
+        try {
+            DB::transaction(function () use ($order, $key, $saved): void {
+                $locked = $this->orders->lock($order);
+
+                if ($locked !== null && (self::info($locked)['method'] ?? null) === $key) {
+                    $this->save($locked, $saved);
+                }
+            });
+        } catch (\Throwable $e) {
+            $this->logger->warning('aVoucher could not restore the payment method of a sCommerce order.', ['order' => (string) $order->getKey(), 'exception' => $e::class]);
+        }
+    }
+
+    /** Only the method: the schedule and what earlier attempts stored stay, so a payment begun before is still known. */
+    private function save(Model $locked, ?string $key): void
+    {
+        $info = self::info($locked);
+        unset($info['method']);
+        $locked->setAttribute('payment_info', $key === null ? $info : ['method' => $key] + $info);
+        $locked->save();
+    }
+
+    /** An enabled method by its checkout key, as sCommerce registers it; gift cards are debited by giftCard() instead. */
+    private function method(string $key): ?PaymentMethodInterface
+    {
+        $rows = sPaymentMethod::active()->get()->filter(static fn (sPaymentMethod $row): bool => $row->name . $row->identifier === $key);
+        $row = $rows->count() === 1 ? $rows->first() : null;
+
+        if ($row === null || $row->name === GiftCardCheckout::NAME || !is_a((string) $row->class, PaymentMethodInterface::class, true)) {
+            return null;
+        }
+
+        try {
+            $method = new ($row->class)((string) $row->identifier);
+
+            return $method->getIdentifier() === $key && $method->isActive() ? $method : null;
+        } catch (\Throwable $e) {
+            $this->logger->warning('aVoucher could not load a sCommerce payment method.', ['method' => $key, 'exception' => $e::class]);
+
+            return null;
+        }
+    }
+
+    /** Once part of the order is paid or reserved, or it has a schedule, only a method that takes a given amount fits. */
+    private function accepts(PaymentMethodInterface $method, Model $order): bool
+    {
+        $summary = (new PaymentFlow())->summary($order);
+
+        if (!PaymentSchedule::supports($method) && (PaymentSchedule::of($order) !== [] || $summary->allocatedMinor() > 0)) {
+            return false;
+        }
+
+        $next = PaymentSchedule::nextPayment($order, $summary);
+
+        try {
+            return $next !== null && PaymentSchedule::isDue($next, $order) && $method->validatePayment($order->toArray());
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private static function info(Model $order): array
+    {
+        $info = $order->getAttribute('payment_info');
+
+        return is_array($info) ? $info : [];
+    }
+
+    /** sCommerce methods such as cash answer without a message. */
+    private static function done(array $result): array
+    {
+        return ($result['success'] ?? false) === true && !is_string($result['message'] ?? null)
+            ? $result + ['message' => (string) __('aVoucher::global.order_pay_done')]
+            : $result;
+    }
+
+    /** @return array<string, mixed> */
+    private static function refusal(string $error, int $code = 422): array
+    {
+        return ['success' => false, 'message' => (string) __('aVoucher::global.' . strtolower($error)), 'error_code' => $error, 'code' => $code];
+    }
+}

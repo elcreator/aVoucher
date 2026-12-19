@@ -1,0 +1,430 @@
+<?php
+
+/**
+ * Paying a placed order with a gift card and its rest with another method, on sCommerce 1.4.2 and on its
+ * successor (master 7d299b8), whose pay link takes only the saved method and passes no field on.
+ */
+
+require_once __DIR__ . '/../Support/FakeModels.php';
+require_once __DIR__ . '/../Support/SCommerceStubs.php';
+require_once __DIR__ . '/../Support/PayMethods.php';
+
+use AvoucherTests\Fake\FakeOrder;
+use AvoucherTests\Fake\FakeUpdatedOrder;
+use AvoucherTests\Fake\GatewayMethod;
+use AvoucherTests\Fake\WholeOrderMethod;
+use Elcreator\aVoucher\SCommerce\GiftCardBridge;
+use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
+use Elcreator\aVoucher\SCommerce\GiftCardPaymentMethod;
+use Elcreator\aVoucher\SCommerce\OrderPay;
+use Elcreator\aVoucher\Storefront\OrderPayController;
+use Elcreator\aVoucher\Storefront\OrderPaySnippet;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Events\Dispatcher;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Seiger\sCommerce\Checkout\sCheckout;
+use Seiger\sCommerce\Models\sPaymentMethod;
+use Seiger\sCommerce\Payment\LedgerEntry;
+use Seiger\sCommerce\Payment\PaymentFlow;
+
+beforeEach(function () {
+    $this->app = avoucherBoot();
+    $this->app->instance('events', new Dispatcher($this->app));
+    $this->app->instance('url', new class {
+        public function route(string $name, mixed $parameters = []): string
+        {
+            return 'https://shop.example.test/' . implode('/', [$name, ...array_values((array) $parameters)]);
+        }
+    });
+    // Evolution CMS's route() looks its manager routes up first.
+    $this->app->instance('router', new class {
+        public function getRoutes(): array
+        {
+            return [];
+        }
+    });
+    PaymentFlow::$failIn = 0;
+    GatewayMethod::$asked = [];
+    GatewayMethod::$answer = ['success' => true, 'redirectTo' => 'https://pay.example.test/session'];
+
+    Schema::create('s_orders', function (Blueprint $t) {
+        $t->id();
+        $t->unsignedInteger('user_id')->default(0);
+        $t->string('identifier')->default('');
+        $t->text('payment_info')->nullable();
+        $t->decimal('cost', 12, 5)->default(0);
+        $t->char('currency', 3)->default('EUR');
+        $t->integer('payment_status')->default(0);
+        $t->integer('status')->default(1);
+        $t->text('meta')->nullable();
+        $t->timestamps();
+        $t->softDeletes();
+    });
+    Schema::create('s_order_payments', function (Blueprint $t) {
+        $t->id();
+        $t->unsignedBigInteger('order_id');
+        $t->unsignedInteger('sequence');
+        $t->string('kind');
+        $t->string('status');
+        $t->decimal('amount', 12, 2);
+        $t->char('currency', 3);
+        $t->string('provider', 32);
+        $t->string('provider_ref')->nullable();
+        $t->string('parent_provider_ref')->nullable();
+        $t->text('metadata')->nullable();
+        $t->unique(['provider', 'provider_ref']);
+    });
+    Schema::create('s_payment_methods', function (Blueprint $t) {
+        $t->id();
+        $t->string('name');
+        $t->string('class');
+        $t->string('identifier')->default('');
+        $t->boolean('active')->default(false);
+        $t->integer('position')->default(0);
+        $t->text('title')->nullable();
+        $t->text('description')->nullable();
+        $t->text('settings')->nullable();
+        $t->timestamps();
+    });
+
+    foreach ([['giftcard', '', GiftCardPaymentMethod::class, true], ['gate', '_card', GatewayMethod::class, true], ['gate', '_bank', GatewayMethod::class, true],
+        ['gate', '_off', GatewayMethod::class, false], ['cash', '', WholeOrderMethod::class, true]] as $position => [$name, $identifier, $class, $active]) {
+        sPaymentMethod::query()->create(compact('name', 'identifier', 'class', 'active', 'position') + ['title' => ucfirst($name . $identifier)]);
+    }
+});
+
+afterEach(function () {
+    PaymentFlow::$updated = false;
+});
+
+/** The shop runs sCommerce 1.4.2, or its successor. */
+function avoucherShopVersion(bool $updated): void
+{
+    PaymentFlow::$updated = $updated;
+    sCheckout::$orderModel = $updated ? FakeUpdatedOrder::class : FakeOrder::class;
+    GiftCardBridge::register(Illuminate\Container\Container::getInstance(), sCheckout::$orderModel);
+}
+
+function avoucherPlaced(string $method = 'gate_card', array $attributes = [], array $info = []): FakeOrder
+{
+    $order = new sCheckout::$orderModel();
+    $order->forceFill($attributes + ['identifier' => 'Ord' . bin2hex(random_bytes(16)), 'cost' => 80, 'currency' => 'EUR', 'payment_info' => ['method' => $method] + $info,
+        'meta' => ['integration' => ['environment' => 'live', 'actorId' => 0]]])->save();
+
+    return $order->fresh();
+}
+
+function avoucherSavedMethod(FakeOrder $order): ?string
+{
+    return sCheckout::$orderModel::withTrashed()->find($order->getKey())->payment_info['method'] ?? null;
+}
+
+/** @return list<array{string, string}> provider and amount of the captured rows */
+function avoucherPaidRows(FakeOrder $order): array
+{
+    return DB::table('s_order_payments')->where('order_id', $order->getKey())->where('status', 'captured')->orderBy('sequence')->get()
+        ->map(static fn ($row) => [$row->provider, sprintf('%.2F', $row->amount)])->all();
+}
+
+/** A pending aFina payment of the order at a gateway, as Finance stores it. */
+function avoucherAttempt(FakeOrder $order, string $stage): string
+{
+    $uuid = '0192a4f0-7c1e-7d3a-9b1e-' . bin2hex(random_bytes(6));
+    $row = ['uuid' => $uuid, 'connection_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e99', 'provider' => 'mock', 'environment' => 'live', 'account_key' => 'acct_demo',
+        'commerce_source' => 'scommerce', 'order_local_type' => 'order', 'order_local_id' => (string) $order->getKey(), 'context' => '{}',
+        'amount_minor' => 8000, 'currency' => 'EUR', 'method_code' => 'card', 'ledger_kind' => 'final', 'status' => 'pending', 'pending_stage' => $stage,
+        'create_operation_key' => $uuid, 'correlation_id' => $uuid, 'created_at' => '2026-12-19 10:00:00', 'updated_at' => '2026-12-19 10:00:00'];
+    DB::table('afina_payments')->insert(array_intersect_key($row, array_flip(Schema::getColumnListing('afina_payments'))));
+
+    return $uuid;
+}
+
+/** Runs $change once, just before the first order lock: a change between the request and the lock. */
+function avoucherBeforeLock(Closure $change): void
+{
+    $done = false;
+    DB::connection()->beforeExecuting(function (string $sql) use (&$done, $change): void {
+        if (!$done && DB::transactionLevel() > 0 && str_contains($sql, 'from "s_orders"')) {
+            $done = true;
+            $change();
+        }
+    });
+}
+
+function avoucherPayRequest(array $fields, array $server = ['HTTP_ACCEPT' => 'application/json']): Request
+{
+    return Request::create('https://shop.example.test/avoucher/order/pay', 'POST', $fields, [], [], $server);
+}
+
+dataset('shop', ['sCommerce 1.4.2' => [false], 'sCommerce after 1.4.2' => [true]]);
+
+it('needs its own links because the updated pay link refuses another method and drops the code', function () {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    $other = avoucherPlaced('gate_card');
+    $own = avoucherPlaced('giftcard');
+
+    expect(app(sCheckout::class)->payOrder('giftcard', ['order' => $other->identifier, 'giftcard_code' => $card['code']])['code'])->toBe(409)
+        ->and(app(sCheckout::class)->payOrder('gate_card', ['order' => $own->identifier])['code'])->toBe(409)
+        ->and(app(sCheckout::class)->payOrder('giftcard', ['order' => $own->identifier, 'giftcard_code' => $card['code']])['error_code'])->toBe(GiftCardCheckout::REQUIRED);
+});
+
+it('pays an order placed with another method by gift card, then the rest with the method of the order', function (bool $updated) {
+    avoucherShopVersion($updated);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('gate_card');
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, $card['code']);
+    $rest = app(sCheckout::class)->payOrder('gate_card', ['order' => $order->identifier]);
+
+    expect($result)->toMatchArray(['success' => true, 'message' => '50.00 EUR has been paid with your gift card.'])
+        ->and($result['giftcard']['outstanding'])->toBe('30.00')
+        ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '50.00']])
+        ->and(avoucherSavedMethod($order))->toBe('gate_card')
+        ->and($rest['redirectTo'])->toBe('https://pay.example.test/session')
+        ->and(GatewayMethod::$asked[0]['amount'])->toBe(30.0);
+})->with('shop');
+
+it('pays the rest after a gift card with a method the customer chooses', function (bool $updated) {
+    avoucherShopVersion($updated);
+    $schedule = [['id' => '1', 'kind' => 'final', 'amount' => 80, 'due' => 'checkout']];
+    $order = avoucherPlaced('giftcard', [], ['schedule' => $schedule, 'afina_payment_id' => 'earlier']);
+    app(OrderPay::class)->giftCard($order->identifier, avoucherCard(5000)['code']);
+
+    $result = app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier, 'payment_method' => 'gate_bank']);
+
+    expect($result['redirectTo'])->toBe('https://pay.example.test/session')
+        ->and(GatewayMethod::$asked)->toHaveCount(1)
+        ->and(GatewayMethod::$asked[0]['amount'])->toBe(30.0)
+        // The pay link of 1.4.2 never changed the order.
+        ->and($order->fresh()->payment_info)->toEqual(['method' => $updated ? 'gate_bank' : 'giftcard', 'schedule' => $schedule, 'afina_payment_id' => 'earlier']);
+})->with('shop');
+
+it('charges once when either link is clicked twice', function (bool $updated) {
+    avoucherShopVersion($updated);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('gate_card');
+
+    $first = app(OrderPay::class)->giftCard($order->identifier, $card['code']);
+    $second = app(OrderPay::class)->giftCard($order->identifier, $card['code']);
+
+    $rest = avoucherPlaced('giftcard');
+    $writes = 0;
+    DB::listen(function ($query) use (&$writes) {
+        $writes += str_starts_with($query->sql, 'update "s_orders"') ? 1 : 0;
+    });
+    $clicks = [app(OrderPay::class)->other('gate_card', ['order' => $rest->identifier]), app(OrderPay::class)->other('gate_card', ['order' => $rest->identifier])];
+
+    expect($first['success'])->toBeTrue()
+        ->and($second)->toMatchArray(['success' => false, 'error_code' => GiftCardCheckout::NOTHING_DUE])
+        ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '80.00']])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and(array_column($clicks, 'success'))->toBe([true, true])
+        // The same request twice, which the method's intent makes one payment (aFina).
+        ->and(GatewayMethod::$asked[0])->toBe(GatewayMethod::$asked[1])
+        ->and($writes)->toBe($updated ? 1 : 0);
+})->with('shop');
+
+it('takes no card money for an order cancelled between the request and the lock', function () {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherPlaced('gate_card');
+    avoucherBeforeLock(fn () => DB::table('s_orders')->where('id', $order->getKey())->update(['status' => 9]));
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, null);
+
+    expect($result)->toMatchArray(['success' => false, 'error_code' => GiftCardCheckout::NOTHING_DUE])
+        ->and(avoucherPaidRows($order))->toBe([])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+});
+
+it('opens no payment and keeps the method of an order closed or paid between the request and the lock', function (array $change) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('giftcard');
+    avoucherBeforeLock(fn () => DB::table('s_orders')->where('id', $order->getKey())->update($change));
+
+    expect(app(OrderPay::class)->other('gate_card', ['order' => $order->identifier]))->toMatchArray(['success' => false, 'error_code' => GiftCardCheckout::NOTHING_DUE])
+        ->and(avoucherSavedMethod($order))->toBe('giftcard')
+        ->and(GatewayMethod::$asked)->toBe([]);
+})->with(['cancelled' => [['status' => 9]], 'returned' => [['status' => 12]], 'paid' => [['payment_status' => 3]], 'deleted' => [['deleted_at' => '2026-12-19 10:00:00']]]);
+
+it('takes nothing for an order sCommerce no longer collects for', function (array $attributes, bool $refunded) {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('gate_card', $attributes);
+
+    if ($refunded) {
+        $row = ['order_id' => $order->getKey(), 'currency' => 'EUR', 'provider' => 'p'];
+        DB::table('s_order_payments')->insert([$row + ['sequence' => 1, 'kind' => 'final', 'status' => 'captured', 'amount' => 80, 'provider_ref' => 'a'],
+            $row + ['sequence' => 2, 'kind' => 'refund', 'status' => 'refunded', 'amount' => 20, 'provider_ref' => 'b']]);
+    }
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, $card['code'])['error_code'])->toBe(GiftCardCheckout::NOTHING_DUE)
+        ->and(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['error_code'])->toBe(GiftCardCheckout::NOTHING_DUE)
+        ->and((new GiftCardPaymentMethod(''))->payButton($order->identifier))->toBe('')
+        ->and(avoucherSavedMethod($order))->toBe('gate_card')
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+})->with(['cancelled' => [['status' => 9], false], 'disputed' => [['payment_status' => 8], false], 'partly paid, amount unknown' => [['payment_status' => 2], false],
+    'partly refunded' => [[], true]]);
+
+it('lets only the customer of an account order pay it', function () {
+    avoucherShopVersion(true);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('giftcard', ['user_id' => 7]);
+    $pay = app(OrderPay::class);
+    $refused = [];
+
+    foreach ([0, 8] as $user) {
+        AvoucherTestCore::$webUser = $user;
+        $refused[] = $pay->giftCard($order->identifier, $card['code'])['error_code'];
+        $refused[] = $pay->other('gate_card', ['order' => $order->identifier])['error_code'];
+        expect((new GiftCardPaymentMethod(''))->payButton($order->identifier))->toBe('');
+    }
+
+    AvoucherTestCore::$webUser = 7;
+
+    foreach ([null, '', ['x'], (string) $order->getKey(), strtolower($order->identifier), $order->identifier . "\n"] as $identifier) {
+        $refused[] = $pay->other('gate_card', ['order' => $identifier])['error_code'];
+    }
+
+    expect(array_unique($refused))->toBe([GiftCardCheckout::ORDER_NOT_FOUND])
+        ->and(avoucherSavedMethod($order))->toBe('giftcard')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($pay->other('gate_card', ['order' => $order->identifier])['success'])->toBeTrue();
+});
+
+it('switches only to an enabled method that can take what is due', function (string $method, array $attributes, bool $partly) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('giftcard', $attributes);
+
+    if ($partly) {
+        (new PaymentFlow())->record($order, new LedgerEntry('final', 'captured', 50.0, 'EUR', 'giftcard-live', 'r1'));
+    }
+
+    expect(app(OrderPay::class)->other($method, ['order' => $order->identifier])['error_code'])->toBe(OrderPay::METHOD_UNAVAILABLE)
+        ->and(avoucherSavedMethod($order))->toBe('giftcard');
+})->with(['switched off' => ['gate_off', [], false], 'unknown' => ['nope', [], false], 'gift card' => ['giftcard', [], false],
+    'whole orders only' => ['cash', [], true], 'another currency' => ['gate_card', ['currency' => 'USD'], false]]);
+
+it('gives the order its method back when the payment is refused', function (array|Throwable $answer, ?string $saved) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('cash', $saved === null ? ['payment_info' => []] : []);
+    GatewayMethod::$answer = $answer;
+
+    $result = app(OrderPay::class)->other('gate_card', ['order' => $order->identifier]);
+
+    expect($result['success'])->toBeFalse()
+        ->and(json_encode($result))->not->toContain('internal detail')
+        ->and(GatewayMethod::$asked)->toHaveCount(1)
+        ->and(avoucherSavedMethod($order))->toBe($saved);
+})->with([
+    'declined' => [['success' => false, 'message' => 'Declined'], 'cash'],
+    'thrown' => [new RuntimeException('internal detail'), 'cash'],
+    'no method before (quick order)' => [['success' => false, 'message' => 'Declined'], null],
+]);
+
+it('leaves an opened payment page of another method alone, but waits for money on its way', function () {
+    avoucherShopVersion(true);
+    $card = avoucherCard(1000);
+    $opened = avoucherPlaced('gate_card');
+    $attempt = avoucherAttempt($opened, 'awaiting_customer');
+    $before = DB::table('afina_payments')->where('uuid', $attempt)->first();
+    $submitted = avoucherPlaced('gate_card');
+    avoucherAttempt($submitted, 'processing');
+    // An older submitted payment counts too, not only the newest one.
+    avoucherAttempt($submitted, 'awaiting_customer');
+
+    expect(app(OrderPay::class)->other('gate_bank', ['order' => $opened->identifier])['success'])->toBeTrue()
+        ->and(DB::table('afina_payments')->where('uuid', $attempt)->first())->toEqual($before)
+        ->and(app(OrderPay::class)->other('gate_bank', ['order' => $submitted->identifier])['error_code'])->toBe(OrderPay::IN_PROGRESS)
+        ->and(app(OrderPay::class)->giftCard($submitted->identifier, $card['code'])['error_code'])->toBe(OrderPay::IN_PROGRESS)
+        ->and(avoucherSavedMethod($submitted))->toBe('gate_card')
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and(app(OrderPaySnippet::class)(['order' => $submitted->identifier]))->toContain('Your earlier payment is on its way.')->not->toContain('<form');
+});
+
+it('collects nothing twice while another method has the money reserved', function () {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('gate_card');
+    (new PaymentFlow())->record($order, new LedgerEntry('final', 'authorized', 80.0, 'EUR', 'mock-live', 'pi_1'));
+
+    expect(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['success'])->toBeFalse()
+        ->and(app(OrderPay::class)->giftCard($order->identifier, avoucherCard(5000)['code'])['error_code'])->toBe(GiftCardCheckout::NOTHING_DUE)
+        ->and(avoucherSavedMethod($order))->toBe('gate_card');
+});
+
+it('changes the method under the order lock and calls the method after the commit', function () {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('giftcard');
+    $levels = [];
+    DB::listen(function ($query) use (&$levels) {
+        if (preg_match('/^(select|update)\b.*"s_orders"/', $query->sql, $m)) {
+            $levels[] = [$m[1], DB::transactionLevel()];
+        }
+    });
+
+    app(OrderPay::class)->other('gate_card', ['order' => $order->identifier]);
+
+    // Found, then locked and changed in one transaction, then read by sCommerce outside it.
+    expect($levels)->toBe([['select', 0], ['select', 1], ['update', 1], ['select', 0]]);
+});
+
+it('posts the code to aVoucher only where the sCommerce pay link would drop it', function (bool $updated) {
+    avoucherShopVersion($updated);
+
+    expect((new GiftCardPaymentMethod(''))->payButton(avoucherPlaced()->identifier))
+        ->toContain('action="https://shop.example.test/' . ($updated ? 'avoucher/order/giftcard' : 'sCommerce.payOrder/giftcard') . '"');
+})->with('shop');
+
+it('answers scripts with JSON and forms with a redirect and a one-time message', function () {
+    avoucherShopVersion(true);
+    $controller = app(OrderPayController::class);
+    $order = avoucherPlaced('giftcard');
+    $fields = ['order' => $order->identifier, 'payment_method' => 'gate_card'];
+
+    $json = $controller->other(avoucherPayRequest($fields));
+    $missing = $controller->giftCard(avoucherPayRequest(['order' => 'none', 'giftcard_code' => 'X']));
+    $form = $controller->other(avoucherPayRequest($fields, []));
+    $refused = $controller->other(avoucherPayRequest(['payment_method' => 'gate_off'] + $fields, ['HTTP_REFERER' => 'https://shop.example.test/pay?order=1']));
+
+    expect($json->getStatusCode())->toBe(200)
+        ->and(json_decode($json->getContent(), true)['redirectTo'])->toBe('https://pay.example.test/session')
+        ->and($missing->getStatusCode())->toBe(404)
+        ->and([$form->getStatusCode(), $form->headers->get('Location')])->toBe([303, 'https://pay.example.test/session'])
+        ->and([$refused->getStatusCode(), $refused->headers->get('Location')])->toBe([303, 'https://shop.example.test/pay?order=1'])
+        ->and(app(OrderPaySnippet::class)(['order' => $order->identifier]))->toContain('This payment method cannot be used for this order.')
+        ->and(app(OrderPaySnippet::class)(['order' => $order->identifier]))->not->toContain('cannot be used');
+});
+
+it('is a 404 without the sCommerce bridge', function () {
+    expect(app(OrderPayController::class)->other(avoucherPayRequest(['order' => 'x', 'payment_method' => 'gate_card']))->getStatusCode())->toBe(404)
+        ->and(app(OrderPaySnippet::class)(['order' => 'x']))->toBe('');
+});
+
+it('shows the gift card form and the methods that can take the rest', function (bool $updated) {
+    avoucherShopVersion($updated);
+    $order = avoucherPlaced('giftcard');
+    $keys = static fn (string $html): array => preg_match_all('/name="payment_method" value="([^"]+)"/', $html, $m) ? $m[1] : [];
+
+    $whole = app(OrderPaySnippet::class)(['order' => $order->identifier]);
+    app(OrderPay::class)->giftCard($order->identifier, avoucherCard(5000)['code']);
+    $rest = app(OrderPaySnippet::class)(['order' => $order->identifier]);
+
+    expect($keys($whole))->toBe(['gate_card', 'gate_bank', 'cash'])
+        ->and($keys($rest))->toBe(['gate_card', 'gate_bank'])
+        ->and($rest)->toContain('Still to pay: 30.00 EUR')->toContain('name="giftcard_code"')->toContain('Pay 30.00 EUR with Gate_card')
+        ->toContain('action="https://shop.example.test/avoucher/order/pay"')
+        ->and(app(OrderPaySnippet::class)(['order' => 'unknown']))->toBe('');
+})->with('shop');
+
+it('checks the CSRF token of the pay links as the sCommerce pay link does', function () {
+    $routes = file_get_contents(avoucherPath('routes/web.php'));
+
+    expect($routes)->toContain("class_exists(\$csrf) ? ['web', \$csrf] : ['web']")
+        ->toContain('VerifyStorefrontCsrfToken');
+});

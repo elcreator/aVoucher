@@ -3,6 +3,7 @@
 namespace Elcreator\aVoucher\SCommerce;
 
 use Elcreator\aFina\Finance\Internal\InternalPayments;
+use Elcreator\aFina\Finance\Payments\PaymentQueries;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
@@ -10,8 +11,9 @@ use Elcreator\aVoucher\Redemption\RedeemSettings;
 use Illuminate\Console\Application as Artisan;
 use Illuminate\Contracts\Container\Container;
 use Psr\Log\LoggerInterface;
-use Seiger\sCommerce\Models\sPaymentMethod;
 use Psr\Log\NullLogger;
+use Seiger\sCommerce\Events\EventScope;
+use Seiger\sCommerce\Models\sPaymentMethod;
 
 /**
  * Wires gift card payments into sCommerce. Referenced only after the capability check in the
@@ -22,6 +24,7 @@ final class GiftCardBridge
 {
     public const ORDER_MODEL = 'Seiger\sCommerce\Models\sOrder';
     public const FACADE = 'Seiger\sCommerce\sCommerce';
+    public const CHECKOUT = 'Seiger\sCommerce\Checkout\sCheckout';
     public const CANCELLED = 'sCommerce.OrderCancelled';
 
     /**
@@ -40,6 +43,11 @@ final class GiftCardBridge
             return;
         }
 
+        $app->singleton(PayableOrders::class, static fn ($app) => new PayableOrders(
+            $orderModel,
+            $app->make(PaymentQueries::class),
+            static fn (): int => (int) evo()->getLoginUserID('web'),
+        ));
         $app->singleton(GiftCardCheckout::class, static fn ($app) => new GiftCardCheckout(
             $orderModel,
             $app->make(GiftCardRedeemer::class),
@@ -47,6 +55,15 @@ final class GiftCardBridge
             $app->make(RedeemSettings::class),
             self::logger($app),
             $app->make(InternalPayments::class),
+            $app->make(PayableOrders::class),
+        ));
+        $app->singleton(OrderPay::class, static fn ($app) => new OrderPay(
+            $app->make(PayableOrders::class),
+            $app->make(GiftCardCheckout::class),
+            self::logger($app),
+            static fn (string $method, array $data): array => $app->make(self::CHECKOUT)->payOrder($method, $data),
+            static fn (\Closure $work): array => class_exists(EventScope::class)
+                ? EventScope::run('storefront_pay', (int) evo()->getLoginUserID('web'), $work) : $work(),
         ));
         $app->singleton(OrderRefunds::class, static fn ($app) => new OrderRefunds($orderModel, $app->make(GiftCardRefunds::class), $app->make(RedeemSettings::class), self::logger($app)));
         $app->singleton(PaymentMethodInstaller::class);

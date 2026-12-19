@@ -59,7 +59,7 @@ class GiftCardPaymentMethod extends BasePaymentMethod implements InstallmentPaym
             : $checkout->pay($data);
     }
 
-    /** A form for the pay page of an order: the code field, posted to the sCommerce pay link. */
+    /** A form for the pay page of an order: the code field, posted to the sCommerce pay link, or to aVoucher's with sCommerce after 1.4.2. */
     public function payButton(int|string|array $data): string
     {
         try {
@@ -73,7 +73,10 @@ class GiftCardPaymentMethod extends BasePaymentMethod implements InstallmentPaym
         }
 
         $e = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES);
-        $action = self::optional(fn () => route('sCommerce.payOrder', ['method' => $this->getIdentifier()]));
+        $action = self::optional(fn () => $button['own_link']
+            // Not route(): Evolution CMS adds the friendly URL suffix to a route without parameters.
+            ? rtrim((string) evo()->getConfig('site_url', '/'), '/') . '/' . GiftCardCheckout::PAY_PATH
+            : route('sCommerce.payOrder', ['method' => $this->getIdentifier()]));
         $token = self::optional(static fn () => csrf_token());
 
         return '<form method="post" action="' . $e($action) . '" class="avoucher-giftcard-pay" autocomplete="off">'
