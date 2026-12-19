@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\GiftCards;
 
+use Elcreator\aFina\Commerce\ElectronicReason;
 use Elcreator\aFina\Commerce\OrderLine;
 
 /**
@@ -71,5 +72,13 @@ final readonly class GiftCardSettings
         }
 
         return false;
+    }
+
+    /** The line is delivered electronically as a gift card only when its code goes out by e-mail. */
+    public function electronicReason(OrderLine $line): ?string
+    {
+        return $this->enabled && $this->mail && !$line->requiresShipping && $this->isGiftCard($line)
+            ? ElectronicReason::GIFT_CARD
+            : null;
     }
 }

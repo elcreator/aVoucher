@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher;
 
+use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Security\Crypt;
@@ -292,6 +293,8 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->registerSnippets();
         $this->registerSoftListeners();
 
+        $this->declareElectronicLines();
+
         if (self::scommerceSupported()) {
             GiftCardBridge::register($this->app);
         }
@@ -301,6 +304,19 @@ class aVoucherServiceProvider extends ServiceProvider
         }
 
         $this->registerMcpTools();
+    }
+
+    /** Tells aFina which lines are gift cards sent by e-mail. An aFina without the registry keeps working as before. */
+    private function declareElectronicLines(): void
+    {
+        $registry = 'Elcreator\\aFina\\Commerce\\ElectronicReasons';
+
+        if (!class_exists($registry) || !class_exists('Elcreator\\aFina\\Commerce\\ElectronicReason')) {
+            return;
+        }
+
+        $app = $this->app;
+        $app->make($registry)->declare(self::NAME, static fn (OrderLine $line): ?string => $app->make(GiftCardSettings::class)->electronicReason($line));
     }
 
     /** The top-level `enabled` switch (AVOUCHER_ENABLED). */
