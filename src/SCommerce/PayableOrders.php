@@ -3,6 +3,7 @@
 namespace Elcreator\aVoucher\SCommerce;
 
 use Elcreator\aFina\Finance\Payments\PaymentQueries;
+use Elcreator\aFina\Finance\Payments\PaymentRecord;
 use Elcreator\aFina\Finance\Payments\PaymentStatus;
 use Illuminate\Database\Eloquent\Model;
 use Seiger\sCommerce\Payment\PaymentFlow;
@@ -97,14 +98,9 @@ final class PayableOrders
     {
         $pending = [];
 
-        // Newest first, so an attempt opened meanwhile can only repeat a payment on the next page, never hide one.
-        for ($offset = 0; ; $offset += PaymentQueries::MAX_LIMIT) {
-            $page = $this->payments->forOrder((string) $order->getKey(), GiftCardCheckout::environment($order), GiftCardCheckout::ORDER_SOURCE,
-                limit: PaymentQueries::MAX_LIMIT, offset: $offset);
-            array_push($pending, ...array_filter($page, static fn ($payment): bool => $payment->status === PaymentStatus::PENDING));
-
-            if (count($page) < PaymentQueries::MAX_LIMIT) {
-                break;
+        foreach ($this->payments($order) as $payment) {
+            if ($payment->status === PaymentStatus::PENDING) {
+                $pending[] = $payment;
             }
         }
 
@@ -127,6 +123,49 @@ final class PayableOrders
         }
 
         return false;
+    }
+
+    /** The id of the order's newest aFina payment; null when it has none. */
+    public function newestPayment(Model $order): ?string
+    {
+        foreach ($this->payments($order) as $payment) {
+            return $payment->id;
+        }
+
+        return null;
+    }
+
+    /** Whether the order got an aFina payment after the given one (null: any) that has not failed, so it may still bring money. */
+    public function openedSince(Model $order, ?string $newest): bool
+    {
+        foreach ($this->payments($order) as $payment) {
+            if ($payment->id === $newest) {
+                return false;
+            }
+
+            if ($payment->status !== PaymentStatus::FAILED) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return \Generator<int, PaymentRecord> newest first, so a payment opened meanwhile can only repeat one on the next page, never hide one */
+    private function payments(Model $order): \Generator
+    {
+        for ($offset = 0; ; $offset += PaymentQueries::MAX_LIMIT) {
+            $page = $this->payments->forOrder((string) $order->getKey(), GiftCardCheckout::environment($order), GiftCardCheckout::ORDER_SOURCE,
+                limit: PaymentQueries::MAX_LIMIT, offset: $offset);
+
+            foreach ($page as $payment) {
+                yield $payment;
+            }
+
+            if (count($page) < PaymentQueries::MAX_LIMIT) {
+                return;
+            }
+        }
     }
 
     private function query(): \Illuminate\Database\Eloquent\Builder

@@ -28,6 +28,13 @@ final class OrderPay
     public const FAILED = 'ORDER_PAY_FAILED';
 
     /**
+     * In `payment_info` while a method change is being paid: `from`, the method to go back to; `after`, the newest aFina
+     * payment then; `attempts`, each running request as [token, method key], oldest first. It only decides what a
+     * refused attempt leaves behind and refuses nothing, so one left over after a crash does no harm.
+     */
+    private const SWITCH = 'avoucher_switch';
+
+    /**
      * @param \Closure(string, array<string, mixed>): array<string, mixed> $payOrder sCheckout::payOrder()
      * @param \Closure(\Closure): array<string, mixed> $scope runs the work as one storefront change for sCommerce's order events
      */
@@ -158,14 +165,23 @@ final class OrderPay
 
             $info = self::info($locked);
             $saved = $info['method'] ?? null;
+            $switch = self::runningSwitch($info);
+            $token = null;
+
+            // Also when another running attempt saved this method already: its failure must not take the method from this one.
+            if ($saved !== $key || $switch !== null) {
+                $token = bin2hex(random_bytes(8));
+                $switch ??= ['from' => is_string($saved) ? $saved : null, 'after' => $this->orders->newestPayment($locked), 'attempts' => []];
+                $switch['attempts'][] = [$token, $key];
+                $this->save($locked, $key, $switch);
+            }
 
             if ($saved !== $key) {
-                $this->save($locked, $key);
                 $this->logger->info('aVoucher changed the payment method of a sCommerce order its customer pays.', [
                     'order' => (string) $locked->getKey(), 'from' => $saved, 'to' => $key]);
             }
 
-            return ['success' => true, 'changed' => $saved !== $key, 'saved' => $saved];
+            return ['success' => true, 'token' => $token];
         });
 
         if (!$switch['success']) {
@@ -175,8 +191,8 @@ final class OrderPay
         // After the commit: the method may reserve the payment in a transaction of its own and call its provider.
         $result = $this->pay($key, ['order' => (string) $order->getAttribute('identifier')]);
 
-        if ($switch['changed'] && ($result['success'] ?? false) !== true) {
-            $this->restore($order, $key, is_string($switch['saved']) ? $switch['saved'] : null);
+        if ($switch['token'] !== null) {
+            $this->settle($order, $key, $switch['token'], ($result['success'] ?? false) === true);
         }
 
         return $result;
@@ -194,28 +210,65 @@ final class OrderPay
         }
     }
 
-    /** A refused payment leaves the order with the method it had, e.g. cash on delivery. */
-    private function restore(Model $order, string $key, ?string $saved): void
+    /**
+     * Ends an attempt. The order keeps the method of the newest attempt that opened its payment or still runs;
+     * when all were refused it gets back the method it had, e.g. cash on delivery.
+     */
+    private function settle(Model $order, string $key, string $token, bool $opened): void
     {
         try {
-            DB::transaction(function () use ($order, $key, $saved): void {
+            DB::transaction(function () use ($order, $key, $token, $opened): void {
                 $locked = $this->orders->lock($order);
+                $info = $locked === null ? [] : self::info($locked);
+                $switch = self::runningSwitch($info);
+                $position = $switch === null ? false : array_search($token, array_column($switch['attempts'], 0), true);
 
-                if ($locked !== null && (self::info($locked)['method'] ?? null) === $key) {
-                    $this->save($locked, $saved);
+                // A newer attempt opened its payment, or the method was changed elsewhere, e.g. in the Manager.
+                if ($position === false) {
+                    return;
                 }
+
+                if ($opened) {
+                    $switch = ['from' => $key, 'after' => $this->orders->newestPayment($locked), 'attempts' => array_slice($switch['attempts'], $position + 1)];
+                } else {
+                    array_splice($switch['attempts'], $position, 1);
+                }
+
+                if ($switch['attempts'] !== []) {
+                    $this->save($locked, end($switch['attempts'])[1], $switch);
+
+                    return;
+                }
+
+                // A payment opened meanwhile through the sCommerce pay link, or one whose outcome is unknown, may still bring money.
+                $keep = !$opened && $this->orders->openedSince($locked, $switch['after']);
+                $this->save($locked, $keep ? $info['method'] : $switch['from']);
             });
         } catch (\Throwable $e) {
-            $this->logger->warning('aVoucher could not restore the payment method of a sCommerce order.', ['order' => (string) $order->getKey(), 'exception' => $e::class]);
+            $this->logger->warning('aVoucher could not settle the payment method of a sCommerce order.', ['order' => (string) $order->getKey(), 'exception' => $e::class]);
         }
     }
 
-    /** Only the method: the schedule and what earlier attempts stored stay, so a payment begun before is still known. */
-    private function save(Model $locked, ?string $key): void
+    /**
+     * The method change being paid, unless the saved method is no longer the one its newest attempt chose.
+     *
+     * @param array<string, mixed> $info
+     * @return array{from: ?string, after: ?string, attempts: non-empty-list<array{string, string}>}|null
+     */
+    private static function runningSwitch(array $info): ?array
+    {
+        $switch = $info[self::SWITCH] ?? null;
+
+        return is_array($switch) && ($switch['attempts'] ?? []) !== [] && end($switch['attempts'])[1] === ($info['method'] ?? null) ? $switch : null;
+    }
+
+    /** Only the method and the running change: the schedule and what earlier attempts stored stay, so a payment begun before is still known. */
+    private function save(Model $locked, ?string $key, ?array $switch = null): void
     {
         $info = self::info($locked);
-        unset($info['method']);
-        $locked->setAttribute('payment_info', $key === null ? $info : ['method' => $key] + $info);
+        unset($info['method'], $info[self::SWITCH]);
+        $info = $key === null ? $info : ['method' => $key] + $info;
+        $locked->setAttribute('payment_info', $switch === null ? $info : $info + [self::SWITCH => $switch]);
         $locked->save();
     }
 

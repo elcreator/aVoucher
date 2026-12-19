@@ -228,7 +228,8 @@ it('charges once when either link is clicked twice', function (bool $updated) {
         ->and(array_column($clicks, 'success'))->toBe([true, true])
         // The same request twice, which the method's intent makes one payment (aFina).
         ->and(GatewayMethod::$asked[0])->toBe(GatewayMethod::$asked[1])
-        ->and($writes)->toBe($updated ? 1 : 0);
+        // The first click changes the method and ends its attempt; the second writes nothing.
+        ->and($writes)->toBe($updated ? 2 : 0);
 })->with('shop');
 
 it('takes no card money for an order cancelled between the request and the lock', function () {
@@ -339,6 +340,111 @@ it('gives the order its method back when the payment is refused', function (arra
     'no method before (quick order)' => [['success' => false, 'message' => 'Declined'], null],
 ]);
 
+it('keeps the method of the attempt that opened its payment when attempts run at once', function (string $outer, bool $outerOpens, string $inner, bool $innerOpens, string $saved) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('cash', [], ['afina_payment_id' => 'earlier']);
+    $answer = static fn (bool $opens): array => $opens ? ['success' => true, 'redirectTo' => 'https://pay.example.test/session'] : ['success' => false, 'message' => 'Declined'];
+    $results = [];
+    GatewayMethod::$answer = function () use ($order, $answer, $outerOpens, $inner, $innerOpens, &$results): array {
+        GatewayMethod::$answer = $answer($innerOpens);
+        $results[] = app(OrderPay::class)->other($inner, ['order' => $order->identifier])['success'];
+
+        return $answer($outerOpens);
+    };
+
+    $results[] = app(OrderPay::class)->other($outer, ['order' => $order->identifier])['success'];
+
+    expect($results)->toBe([$innerOpens, $outerOpens])
+        ->and($order->fresh()->payment_info)->toEqual(['method' => $saved, 'afina_payment_id' => 'earlier']);
+})->with([
+    'same method, the later one opens' => ['gate_card', false, 'gate_card', true, 'gate_card'],
+    'same method, the earlier one opens' => ['gate_card', true, 'gate_card', false, 'gate_card'],
+    'same method, both refused' => ['gate_card', false, 'gate_card', false, 'cash'],
+    'another method, the later one opens' => ['gate_card', false, 'gate_bank', true, 'gate_bank'],
+    'another method, the earlier one opens' => ['gate_card', true, 'gate_bank', false, 'gate_card'],
+    'another method, both refused' => ['gate_card', false, 'gate_bank', false, 'cash'],
+]);
+
+it('goes back to the method of an earlier attempt that opened its payment while this one ran', function (bool $earlierOpens, string $saved) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('cash');
+    $decline = ['success' => false, 'message' => 'Declined'];
+    $pay = fn (string $method) => app(OrderPay::class)->other($method, ['order' => $order->identifier]);
+    // The earlier attempt ends inside the later one: a fiber waits at the provider.
+    GatewayMethod::$answer = fn (): array => Fiber::suspend();
+    $earlier = new Fiber(fn () => $pay('gate_card'));
+    $earlier->start();
+    GatewayMethod::$answer = function () use ($earlier, $earlierOpens, $decline): array {
+        $earlier->resume($earlierOpens ? ['success' => true] : $decline);
+
+        return $decline;
+    };
+
+    expect($pay('gate_bank')['success'])->toBeFalse()
+        ->and($earlier->getReturn()['success'])->toBe($earlierOpens)
+        ->and($order->fresh()->payment_info)->toBe(['method' => $saved]);
+})->with(['opened' => [true, 'gate_card'], 'refused' => [false, 'cash']]);
+
+it('keeps the method of an aFina payment opened meanwhile or with an unknown outcome', function (string $status, bool $through, string $saved) {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('cash');
+    // Opened before this attempt: no reason to keep the new method.
+    avoucherAttempt($order, 'awaiting_customer');
+    GatewayMethod::$answer = function () use ($order, $status, $through): array {
+        $open = function () use ($order, $status): array {
+            DB::table('afina_payments')->where('uuid', avoucherAttempt($order, 'awaiting_customer'))->update(['status' => $status]);
+
+            return ['success' => $status === 'pending'];
+        };
+
+        if ($through) {
+            GatewayMethod::$answer = $open;
+            // The saved method's own button posts to sCommerce, which leaves no mark of aVoucher.
+            app(sCheckout::class)->payOrder('gate_card', ['order' => $order->identifier]);
+        } else {
+            $open();
+        }
+
+        return ['success' => false, 'message' => 'Failed'];
+    };
+
+    expect(app(OrderPay::class)->other('gate_card', ['order' => $order->identifier])['success'])->toBeFalse()
+        ->and($order->fresh()->payment_info)->toBe(['method' => $saved]);
+})->with(['opened through the sCommerce pay link' => ['pending', true, 'gate_card'], 'unknown outcome' => ['unknown', false, 'gate_card'],
+    'proved failed' => ['failed', false, 'cash']]);
+
+it('is not held up by an attempt that crashed', function () {
+    avoucherShopVersion(true);
+    $crashed = ['method' => 'gate_card', 'avoucher_switch' => ['from' => 'cash', 'after' => null, 'attempts' => [['dead', 'gate_card']]]];
+    $pay = fn (FakeOrder $order, string $method): bool => app(OrderPay::class)->other($method, ['order' => $order->identifier])['success'];
+    [$same, $other, $refused, $changed, $card] = array_map(static fn (): FakeOrder => avoucherPlaced('cash', ['payment_info' => $crashed]), range(1, 5));
+    $changed->forceFill(['payment_info' => ['method' => 'cash'] + $crashed])->save();
+
+    expect([$pay($same, 'gate_card'), $same->fresh()->payment_info])->toBe([true, ['method' => 'gate_card']])
+        ->and([$pay($other, 'gate_bank'), $other->fresh()->payment_info])->toBe([true, ['method' => 'gate_bank']])
+        ->and(app(sCheckout::class)->payOrder('gate_card', ['order' => $card->identifier])['success'])->toBeTrue()
+        ->and(app(OrderPay::class)->giftCard($card->identifier, avoucherCard(5000)['code'])['success'])->toBeTrue();
+
+    GatewayMethod::$answer = ['success' => false, 'message' => 'Declined'];
+
+    // Whether the crashed attempt opened a payment is unknown: its method stays. A method set since by the shop is restored.
+    expect([$pay($refused, 'gate_bank'), avoucherSavedMethod($refused)])->toBe([false, 'gate_card'])
+        ->and([$pay($changed, 'gate_bank'), $changed->fresh()->payment_info])->toBe([false, ['method' => 'cash']]);
+});
+
+it('leaves a method the shop set during the attempt', function () {
+    avoucherShopVersion(true);
+    $order = avoucherPlaced('cash');
+    GatewayMethod::$answer = function () use ($order): array {
+        $order->fresh()->forceFill(['payment_info' => ['method' => 'gate_bank'] + $order->fresh()->payment_info])->save();
+
+        return ['success' => false, 'message' => 'Declined'];
+    };
+    app(OrderPay::class)->other('gate_card', ['order' => $order->identifier]);
+
+    expect(avoucherSavedMethod($order))->toBe('gate_bank');
+});
+
 it('leaves an opened payment page of another method alone, but waits for money on its way', function () {
     avoucherShopVersion(true);
     $card = avoucherCard(1000);
@@ -439,8 +545,8 @@ it('changes the method under the order lock and calls the method after the commi
 
     app(OrderPay::class)->other('gate_card', ['order' => $order->identifier]);
 
-    // Found, then locked and changed in one transaction, then read by sCommerce outside it.
-    expect($levels)->toBe([['select', 0], ['select', 1], ['update', 1], ['select', 0]]);
+    // Found, then locked and changed in one transaction, then read by sCommerce outside it; the end of the attempt is locked too.
+    expect($levels)->toBe([['select', 0], ['select', 1], ['update', 1], ['select', 0], ['select', 1], ['update', 1]]);
 });
 
 it('posts the code to aVoucher only where the sCommerce pay link would drop it', function (bool $updated) {

@@ -60,7 +60,8 @@ class GatewayMethod extends WholeOrderMethod implements InstallmentPaymentMethod
     /** @var list<array<string, mixed>> the payment requests it was asked for */
     public static array $asked = [];
 
-    public static array|\Throwable $answer = [];
+    /** A closure runs while the payment is being opened. */
+    public static array|\Throwable|\Closure $answer = [];
 
     public function getName(): string
     {
@@ -76,6 +77,8 @@ class GatewayMethod extends WholeOrderMethod implements InstallmentPaymentMethod
     {
         self::$asked[] = $data['payment_request'];
 
-        return self::$answer instanceof \Throwable ? throw self::$answer : self::$answer;
+        $answer = self::$answer instanceof \Closure ? (self::$answer)() : self::$answer;
+
+        return $answer instanceof \Throwable ? throw $answer : $answer;
     }
 }
