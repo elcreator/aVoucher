@@ -71,34 +71,11 @@ final class GiftCardIssuer
     {
         $key = self::lineKey($line);
 
-        // Under SKU recognition a product is known when the line names a catalogue product.
-        if ($line->productId <= 0) {
-            throw new IssueFailure(IssueFailure::UNKNOWN_PRODUCT, 'The gift card line names no catalogue product.', false, $key);
+        if ($refusal = $this->settings->refusal($line, $order->currency)) {
+            throw new IssueFailure($refusal[0], $refusal[1], false, $key);
         }
 
-        if ($this->settings->requireVirtual && $line->requiresShipping) {
-            throw new IssueFailure(IssueFailure::NOT_VIRTUAL, 'The gift card product requires shipping; make it a Virtual product.', false, $key);
-        }
-
-        if ($line->unitPrice->currency !== $order->currency) {
-            throw new IssueFailure(IssueFailure::CURRENCY_MISMATCH, "The line is priced in {$line->unitPrice->currency}, the order in {$order->currency}.", false, $key);
-        }
-
-        if ($line->unitPrice->amount_minor <= 0) {
-            throw new IssueFailure(IssueFailure::ZERO_AMOUNT, 'The gift card line has no positive unit price.', false, $key);
-        }
-
-        if (!preg_match('/^\d{1,9}(\.0+)?$/', $line->quantity) || (int) $line->quantity < 1) {
-            throw new IssueFailure(IssueFailure::INVALID_QUANTITY, 'A gift card quantity is a whole number of at least 1.', false, $key);
-        }
-
-        $quantity = (int) $line->quantity;
-
-        if ($quantity > $this->settings->maxPerLine) {
-            throw new IssueFailure(IssueFailure::QUANTITY_LIMIT, "The line asks for {$quantity} cards; at most {$this->settings->maxPerLine} are issued per line.", false, $key);
-        }
-
-        return $quantity;
+        return (int) $line->quantity;
     }
 
     private function issueUnit(OrderSnapshot $order, OrderLine $line, int $unit, string $environment, string $eventId, ?Recipient $recipient): bool

@@ -46,3 +46,26 @@ it('boots without the registry of an older aFina', function () {
 
     expect(class_exists(ElectronicReasons::class) || !$app->bound('Elcreator\aFina\Commerce\ElectronicReasons'))->toBeTrue();
 });
+
+it('does not declare a card line the issuer would refuse', function (string $sku, string $quantity, int $price, int $productId) {
+    $app = avoucherBoot();
+    $app->singleton(ElectronicReasons::class);
+    avoucherDeclare($app);
+    $line = avoucherLine($sku, $quantity, $price, 'EUR', false, $productId);
+
+    expect($app->make(ElectronicReasons::class)->of($line))->toBeNull();
+})->with([
+    'no catalogue product' => ['GIFT-25', '1', 2500, 0],
+    'zero price' => ['GIFT-25', '1', 0, 5],
+    'fractional quantity' => ['GIFT-25', '1.5', 2500, 5],
+    'zero quantity' => ['GIFT-25', '0', 2500, 5],
+    'quantity above the limit' => ['GIFT-25', '51', 2500, 5],
+])->skip(!class_exists(ElectronicReasons::class), 'needs an aFina with ElectronicReasons');
+
+it('declares a card line the issuer accepts, even with a decimal whole quantity', function () {
+    $app = avoucherBoot();
+    $app->singleton(ElectronicReasons::class);
+    avoucherDeclare($app);
+
+    expect($app->make(ElectronicReasons::class)->of(avoucherLine('GIFT-25', '3.0')))->toBe(ElectronicReason::GIFT_CARD);
+})->skip(!class_exists(ElectronicReasons::class), 'needs an aFina with ElectronicReasons');
