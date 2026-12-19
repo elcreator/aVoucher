@@ -96,10 +96,10 @@ With sCommerce after 1.4.2 these rules apply:
 - **Which method.** Only an active one that takes the order (currency included), and once part of the order is paid or it
   has a schedule, only one that honours `payment_request`. Cash and bank transfer are not offered: they open no payment.
 - **What changes.** Only `payment_info.method`. The schedule and everything earlier attempts stored stay. The provider is
-  called after the change is committed. If the payment is refused, the order gets its earlier method back, unless another
-  payment was opened meanwhile or the outcome is unknown (the provider did not answer): then it keeps the method of that
-  payment. While a payment is being opened `payment_info.avoucher_switch` notes the running attempts; one left over after a
-  crash refuses nothing.
+  called after the change is committed. If the payment is refused, the order gets its earlier method back, or the method of
+  another attempt that opened its payment or still runs. The new method stays when an aFina payment of the order was opened
+  meanwhile, or when its outcome is unknown (the provider did not answer). While a payment is being opened
+  `payment_info.avoucher_switch` notes the running attempts; one left over after a crash refuses nothing.
 - **A payment begun before.** aFina's rules apply. A payment page the customer only opened is left as it is and does not
   stop another method; if its money arrives after all, aFina records it and reports the overpayment. A payment the
   customer finished whose money is on its way (a submitted SEPA debit) is never replaced: both links refuse with
