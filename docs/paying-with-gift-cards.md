@@ -111,7 +111,8 @@ With sCommerce after 1.4.2 these rules apply:
   that the sCommerce ledger does not show yet. While any part of that is unknown (a payment the provider did not answer,
   one pending from before aFina stored stages, an amount in another currency) the card takes nothing. A method change is
   refused while anything is on its way or unknown, since the method takes the whole amount sCommerce asks. The pay page
-  still shows `ORDER_PAY_IN_PROGRESS` for a submitted payment of any amount. An older aFina works as described above.
+  still shows `ORDER_PAY_IN_PROGRESS` for a submitted payment of any amount. An older aFina, or one whose sCommerce bridge
+  is off (`scommerce.enabled`) and so cannot tell which captures the ledger shows, works as described above.
 - **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
   A second gift card click finds nothing due, or pays only what is still due.
 
