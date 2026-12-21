@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Elcreator\aFina\Commerce\OrderSources;
 use Elcreator\aFina\Finance\Internal\InternalPayments;
 use Elcreator\aFina\Finance\Payments\PaymentQueries;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
@@ -47,6 +48,7 @@ final class GiftCardBridge
             $orderModel,
             $app->make(PaymentQueries::class),
             static fn (): int => (int) evo()->getLoginUserID('web'),
+            self::lockedRead($app),
         ));
         $app->singleton(GiftCardCheckout::class, static fn ($app) => new GiftCardCheckout(
             $orderModel,
@@ -99,6 +101,16 @@ final class GiftCardBridge
         if (class_exists(Artisan::class)) {
             Artisan::starting(static fn (Artisan $artisan) => $artisan->resolveCommands([InstallPaymentMethodCommand::class]));
         }
+    }
+
+    /**
+     * aFina's locked read of the money on its way, while its sCommerce bridge tells which captures the ledger shows. Without
+     * that (aFina's `scommerce.enabled` off) every order with a capture, even a card's own, would be unknown: the older check.
+     */
+    private static function lockedRead(Container $app): bool
+    {
+        return method_exists(PaymentQueries::class, 'onItsWay') && $app->bound(OrderSources::class)
+            && $app->make(OrderSources::class)->captureRecords(GiftCardCheckout::ORDER_SOURCE) !== null;
     }
 
     private static function logger(Container $app): LoggerInterface

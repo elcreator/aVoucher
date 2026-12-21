@@ -114,6 +114,14 @@ function avoucherBoot(array $config = [], bool $register = true): Container
     $container->singleton(EventPublisher::class, static fn ($app) => new OutboxPublisher($app->make(SubscriptionRegistry::class), 'local'));
     $container->singleton(InternalPayments::class);
 
+    // aFina with the locked read binds PaymentQueries to the order sources, where SCommerceBootstrap registers the ledger's captures.
+    if (method_exists(Elcreator\aFina\Commerce\OrderSources::class, 'registerCaptureRecords')) {
+        $container->singleton(Elcreator\aFina\Commerce\OrderSources::class);
+        $container->make(Elcreator\aFina\Commerce\OrderSources::class)->registerCaptureRecords('scommerce', new Elcreator\aFina\SCommerce\Payments\RecordedCaptures());
+        $container->singleton(Elcreator\aFina\Finance\Payments\PaymentQueries::class,
+            static fn ($app) => new Elcreator\aFina\Finance\Payments\PaymentQueries(sources: $app->make(Elcreator\aFina\Commerce\OrderSources::class)));
+    }
+
     if ($register) {
         // The switch is read while the provider registers.
         if (array_key_exists('enabled', $config)) {

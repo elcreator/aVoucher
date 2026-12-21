@@ -106,6 +106,13 @@ With sCommerce after 1.4.2 these rules apply:
   `ORDER_PAY_IN_PROGRESS` until it arrives or fails. Before each card is debited this is checked again under the order
   lock, also when the order is paid through the sCommerce pay link or at checkout; the card is then free again.
   Money another payment has authorized or begun in the sCommerce ledger is left out too, with every sCommerce version.
+- **With aFina's locked read** (`PaymentQueries::onItsWay()`), on sCommerce after 1.4.2, the check under the order lock
+  knows amounts. A card takes only what is due beyond the money on its way: submitted payments and captures aFina recorded
+  that the sCommerce ledger does not show yet. While any part of that is unknown (a payment the provider did not answer,
+  one pending from before aFina stored stages, an amount in another currency) the card takes nothing. A method change is
+  refused while anything is on its way or unknown, since the method takes the whole amount sCommerce asks. The pay page
+  still shows `ORDER_PAY_IN_PROGRESS` for a submitted payment of any amount. An older aFina, or one whose sCommerce bridge
+  is off (`scommerce.enabled`) and so cannot tell which captures the ledger shows, works as described above.
 - **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
   A second gift card click finds nothing due, or pays only what is still due.
 

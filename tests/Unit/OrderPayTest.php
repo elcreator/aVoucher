@@ -14,11 +14,15 @@ use AvoucherTests\Fake\FakeUpdatedOrder;
 use AvoucherTests\Fake\CashMethod;
 use AvoucherTests\Fake\GatewayMethod;
 use AvoucherTests\Fake\WholeOrderMethod;
+use Elcreator\aFina\Events\Money;
+use Elcreator\aFina\Finance\Internal\InternalCapture;
+use Elcreator\aFina\Finance\Internal\InternalPayments;
 use Elcreator\aFina\Finance\Payments\PaymentQueries;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
 use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
 use Elcreator\aVoucher\SCommerce\GiftCardPaymentMethod;
 use Elcreator\aVoucher\SCommerce\OrderPay;
+use Elcreator\aVoucher\SCommerce\PayableOrders;
 use Elcreator\aVoucher\Storefront\OrderPayController;
 use Elcreator\aVoucher\Storefront\OrderPaySnippet;
 use Illuminate\Database\Schema\Blueprint;
@@ -131,17 +135,36 @@ function avoucherPaidRows(FakeOrder $order): array
         ->map(static fn ($row) => [$row->provider, sprintf('%.2F', $row->amount)])->all();
 }
 
-/** A pending aFina payment of the order at a gateway, as Finance stores it. */
-function avoucherAttempt(FakeOrder $order, string $stage): string
+/** An aFina payment of the order at a gateway, pending by default, as Finance stores it; a null stage as before stages were stored. */
+function avoucherAttempt(FakeOrder $order, ?string $stage, int $minor = 8000, string $currency = 'EUR', string $status = 'pending'): string
 {
     $uuid = '0192a4f0-7c1e-7d3a-9b1e-' . bin2hex(random_bytes(6));
     $row = ['uuid' => $uuid, 'connection_id' => '0192a4f0-7c1e-7d3a-9b1e-3f5c2a1d4e99', 'provider' => 'mock', 'environment' => 'live', 'account_key' => 'acct_demo',
         'commerce_source' => 'scommerce', 'order_local_type' => 'order', 'order_local_id' => (string) $order->getKey(), 'context' => '{}',
-        'amount_minor' => 8000, 'currency' => 'EUR', 'method_code' => 'card', 'ledger_kind' => 'final', 'status' => 'pending', 'pending_stage' => $stage,
+        'amount_minor' => $minor, 'currency' => $currency, 'method_code' => 'card', 'ledger_kind' => 'final', 'status' => $status, 'pending_stage' => $stage,
         'create_operation_key' => $uuid, 'correlation_id' => $uuid, 'created_at' => '2026-12-19 10:00:00', 'updated_at' => '2026-12-19 10:00:00'];
     DB::table('afina_payments')->insert(array_intersect_key($row, array_flip(Schema::getColumnListing('afina_payments'))));
 
     return $uuid;
+}
+
+/** Money aFina captured for the order whose row the shop's ledger does not have yet. */
+function avoucherUnrecordedCapture(FakeOrder $order, int $minor): void
+{
+    DB::transaction(fn () => app(InternalPayments::class)->capture(new InternalCapture(source: 'giftcard', reference: 'elsewhere-' . bin2hex(random_bytes(4)),
+        money: new Money($minor, 'EUR'), environment: 'live', ledgerKind: 'final', commerceSource: 'scommerce', orderLocalId: (string) $order->getKey(), methodCode: 'giftcard')));
+}
+
+/** aFina's locked read of the money on its way (skipped without it), or the older aFina's reading of submitted payments. */
+function avoucherKernelRead(bool $locked): void
+{
+    if ($locked && !method_exists(PaymentQueries::class, 'onItsWay')) {
+        test()->markTestSkipped('This aFina has no PaymentQueries::onItsWay().');
+    }
+
+    if (!$locked) {
+        Illuminate\Container\Container::getInstance()->instance(PayableOrders::class, new PayableOrders(sCheckout::$orderModel, app(PaymentQueries::class), static fn (): int => 0, false));
+    }
 }
 
 /** Runs $change once, just before the first order lock: a change between the request and the lock. */
@@ -162,6 +185,7 @@ function avoucherPayRequest(array $fields, array $server = ['HTTP_ACCEPT' => 'ap
 }
 
 dataset('shop', ['sCommerce 1.4.2' => [false], 'sCommerce after 1.4.2' => [true]]);
+dataset('kernel read', ['locked read' => [true], 'older aFina' => [false]]);
 
 it('needs its own links because the updated pay link refuses another method and drops the code', function () {
     avoucherShopVersion(true);
@@ -445,8 +469,9 @@ it('leaves a method the shop set during the attempt', function () {
     expect(avoucherSavedMethod($order))->toBe('gate_bank');
 });
 
-it('leaves an opened payment page of another method alone, but waits for money on its way', function () {
+it('leaves an opened payment page of another method alone, but waits for money on its way', function (bool $locked) {
     avoucherShopVersion(true);
+    avoucherKernelRead($locked);
     $card = avoucherCard(1000);
     $opened = avoucherPlaced('gate_card');
     $attempt = avoucherAttempt($opened, 'awaiting_customer');
@@ -463,7 +488,7 @@ it('leaves an opened payment page of another method alone, but waits for money o
         ->and(avoucherSavedMethod($submitted))->toBe('gate_card')
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
         ->and(app(OrderPaySnippet::class)(['order' => $submitted->identifier]))->toContain('Your earlier payment is on its way.')->not->toContain('<form');
-});
+})->with('kernel read');
 
 it('finds a submitted payment behind any number of newer attempts', function () {
     avoucherShopVersion(true);
@@ -483,8 +508,9 @@ it('finds a submitted payment behind any number of newer attempts', function () 
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000);
 });
 
-it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link) {
+it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link, bool $locked) {
     avoucherShopVersion(true);
+    avoucherKernelRead($locked);
     $card = avoucherCard(5000);
     $order = avoucherPlaced('giftcard');
     $attempt = avoucherAttempt($order, 'awaiting_customer');
@@ -500,7 +526,89 @@ it('takes no card money when an earlier payment is submitted between the check a
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
         // The card is free for another order.
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
-})->with(['own link', 'sCommerce pay link']);
+})->with(['own link', 'sCommerce pay link'])->with('kernel read');
+
+it('debits for a card only what no money on its way brings, and nothing while a part of it is unknown', function (Closure $meanwhile, array $outcomes, bool $locked) {
+    avoucherShopVersion(true);
+    avoucherKernelRead($locked);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('gate_card');
+    $meanwhile($order);
+    // Before aFina's locked read: a capture the ledger does not show and an unclear payment were not seen.
+    [$paid, $balance] = $outcomes[$locked ? 0 : 1];
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, $card['code']);
+
+    expect($paid === null ? array_intersect_key($result, array_flip(['success', 'error_code', 'code'])) : $result['giftcard']['paid'])
+        ->toBe($paid ?? ['success' => false, 'error_code' => OrderPay::IN_PROGRESS, 'code' => 409])
+        ->and(avoucherPaidRows($order))->toBe($paid === null ? [] : [['giftcard-live', $paid]])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe($balance)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and(app(PayableOrders::class)->lockedRead())->toBe($locked);
+})->with([
+    'a submitted part' => [fn (FakeOrder $o) => avoucherAttempt($o, 'processing', 3000), [['50.00', 4000], [null, 9000]]],
+    'a part captured, not in the ledger yet' => [fn (FakeOrder $o) => avoucherUnrecordedCapture($o, 3000), [['50.00', 4000], ['80.00', 1000]]],
+    'all captured, not in the ledger yet' => [fn (FakeOrder $o) => avoucherUnrecordedCapture($o, 8000), [[null, 9000], ['80.00', 1000]]],
+    'a create without an answer' => [fn (FakeOrder $o) => avoucherAttempt($o, null, status: 'created'), [[null, 9000], ['80.00', 1000]]],
+    'pending from before stages' => [fn (FakeOrder $o) => avoucherAttempt($o, null), [[null, 9000], ['80.00', 1000]]],
+    'submitted in another currency' => [fn (FakeOrder $o) => avoucherAttempt($o, 'processing', 3000, 'USD'), [[null, 9000], [null, 9000]]],
+])->with('kernel read');
+
+it('pays with one card after another without counting the first as money on its way', function (bool $locked) {
+    avoucherShopVersion(true);
+    avoucherKernelRead($locked);
+    $cards = [avoucherCard(2000), avoucherCard(5000)];
+    $order = avoucherPlaced('giftcard');
+    array_map(fn (array $card) => avoucherRedeemer()->apply($card['code']), $cards);
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, null);
+
+    expect($result['giftcard']['paid'])->toBe('70.00')
+        ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '20.00'], ['giftcard-live', '50.00']]);
+})->with('kernel read');
+
+it('changes no method while a capture is not in the ledger yet or a payment is unclear', function (Closure $meanwhile) {
+    avoucherShopVersion(true);
+    avoucherKernelRead(true);
+    $order = avoucherPlaced('gate_card');
+    $meanwhile($order);
+
+    expect(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier]))->toMatchArray(['success' => false, 'error_code' => OrderPay::IN_PROGRESS, 'code' => 409])
+        ->and(GatewayMethod::$asked)->toBe([])
+        ->and(avoucherSavedMethod($order))->toBe('gate_card');
+})->with([
+    'a part captured' => [fn (FakeOrder $o) => avoucherUnrecordedCapture($o, 3000)],
+    'a create without an answer' => [fn (FakeOrder $o) => avoucherAttempt($o, null, status: 'created')],
+]);
+
+it('keeps the older check while aFina cannot tell which captures the sCommerce ledger shows', function () {
+    avoucherShopVersion(true);
+    avoucherKernelRead(true);
+    // aFina's sCommerce bridge off: no capture records for the sCommerce source.
+    $sources = new Elcreator\aFina\Commerce\OrderSources();
+    Illuminate\Container\Container::getInstance()->instance(Elcreator\aFina\Commerce\OrderSources::class, $sources);
+    Illuminate\Container\Container::getInstance()->instance(PaymentQueries::class, new PaymentQueries(sources: $sources));
+    $cards = [avoucherCard(2000), avoucherCard(5000)];
+    $order = avoucherPlaced('giftcard');
+    array_map(fn (array $card) => avoucherRedeemer()->apply($card['code']), $cards);
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, null)['giftcard']['paid'])->toBe('70.00')
+        ->and(app(PayableOrders::class)->lockedRead())->toBeFalse()
+        ->and(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['success'])->toBeTrue();
+});
+
+it('takes nothing and changes no method when aFina cannot lock the money of the order', function () {
+    avoucherShopVersion(true);
+    avoucherKernelRead(true);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('gate_card');
+    Schema::drop('afina_order_money');
+
+    expect(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier]))->toMatchArray(['success' => false, 'error_code' => OrderPay::FAILED])
+        ->and(avoucherSavedMethod($order))->toBe('gate_card')
+        ->and(app(OrderPay::class)->giftCard($order->identifier, $card['code'])['error_code'])->toBe(GiftCardCheckout::FAILED)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(9000);
+});
 
 it('debits only what no other payment reserved between the request and the lock', function (bool $updated, string $status, float $reserved, array $paid, int $balance) {
     avoucherShopVersion($updated);
