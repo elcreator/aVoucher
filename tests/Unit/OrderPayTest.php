@@ -581,6 +581,22 @@ it('changes no method while a capture is not in the ledger yet or a payment is u
     'a create without an answer' => [fn (FakeOrder $o) => avoucherAttempt($o, null, status: 'created')],
 ]);
 
+it('keeps the older check while aFina cannot tell which captures the sCommerce ledger shows', function () {
+    avoucherShopVersion(true);
+    avoucherKernelRead(true);
+    // aFina's sCommerce bridge off: no capture records for the sCommerce source.
+    $sources = new Elcreator\aFina\Commerce\OrderSources();
+    Illuminate\Container\Container::getInstance()->instance(Elcreator\aFina\Commerce\OrderSources::class, $sources);
+    Illuminate\Container\Container::getInstance()->instance(PaymentQueries::class, new PaymentQueries(sources: $sources));
+    $cards = [avoucherCard(2000), avoucherCard(5000)];
+    $order = avoucherPlaced('giftcard');
+    array_map(fn (array $card) => avoucherRedeemer()->apply($card['code']), $cards);
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, null)['giftcard']['paid'])->toBe('70.00')
+        ->and(app(PayableOrders::class)->lockedRead())->toBeFalse()
+        ->and(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['success'])->toBeTrue();
+});
+
 it('takes nothing and changes no method when aFina cannot lock the money of the order', function () {
     avoucherShopVersion(true);
     avoucherKernelRead(true);

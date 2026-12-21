@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Elcreator\aFina\Finance\FinanceException;
 use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -148,7 +149,8 @@ final class OrderPay
     {
         try {
             $switch = $this->switchMethod($order, $key);
-        } catch (\Throwable $e) {
+        } catch (FinanceException $e) {
+            // aFina could not lock the order's money, e.g. before its migrations ran.
             $this->logger->warning('aVoucher could not change the payment method of a sCommerce order.', ['order' => (string) $order->getKey(), 'exception' => $e::class]);
 
             return self::refusal(self::FAILED);
