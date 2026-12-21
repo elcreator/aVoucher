@@ -60,7 +60,8 @@ final class OrderPay
             return self::refusal(GiftCardCheckout::ORDER_NOT_FOUND, 404);
         }
 
-        if ($this->orders->savedMethodOnly() && $this->orders->moneyOnItsWay($order)) {
+        // aFina's locked read may still leave a part for the card: the capture asks it under the order lock.
+        if ($this->orders->savedMethodOnly() && !$this->orders->lockedRead() && $this->orders->moneyOnItsWay($order)) {
             return self::refusal(self::IN_PROGRESS, 409);
         }
 
@@ -145,15 +146,41 @@ final class OrderPay
     /** @return array<string, mixed> */
     private function switchAndPay(Model $order, string $key): array
     {
+        try {
+            $switch = $this->switchMethod($order, $key);
+        } catch (\Throwable $e) {
+            $this->logger->warning('aVoucher could not change the payment method of a sCommerce order.', ['order' => (string) $order->getKey(), 'exception' => $e::class]);
+
+            return self::refusal(self::FAILED);
+        }
+
+        if (!$switch['success']) {
+            return $switch;
+        }
+
+        // After the commit: the method may reserve the payment in a transaction of its own and call its provider.
+        $result = $this->pay($key, ['order' => (string) $order->getAttribute('identifier')]);
+
+        if ($switch['token'] !== null) {
+            $this->settle($order, $key, $switch['token'], ($result['success'] ?? false) === true);
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, mixed> */
+    private function switchMethod(Model $order, string $key): array
+    {
         // Everything is read again under the order lock: it may have been paid or cancelled since the request.
-        $switch = DB::transaction(function () use ($order, $key): array {
+        return DB::transaction(function () use ($order, $key): array {
             $locked = $this->orders->lock($order);
 
             if ($locked === null || $this->orders->dueMinor($locked) <= 0) {
                 return self::refusal(GiftCardCheckout::NOTHING_DUE, 409);
             }
 
-            if ($this->orders->moneyOnItsWay($locked)) {
+            // The method takes what sCommerce asks, not a part of it: anything on its way, or unknown, refuses.
+            if ($this->orders->comingMinor($locked, strtoupper((string) $locked->getAttribute('currency'))) !== 0) {
                 return self::refusal(self::IN_PROGRESS, 409);
             }
 
@@ -183,19 +210,6 @@ final class OrderPay
 
             return ['success' => true, 'token' => $token];
         });
-
-        if (!$switch['success']) {
-            return $switch;
-        }
-
-        // After the commit: the method may reserve the payment in a transaction of its own and call its provider.
-        $result = $this->pay($key, ['order' => (string) $order->getAttribute('identifier')]);
-
-        if ($switch['token'] !== null) {
-            $this->settle($order, $key, $switch['token'], ($result['success'] ?? false) === true);
-        }
-
-        return $result;
     }
 
     /** @return array<string, mixed> */

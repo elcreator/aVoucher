@@ -197,13 +197,16 @@ final class GiftCardCheckout
                     // here and each debits at most what the order still owes after the others, and what
                     // none of them has reserved since the request.
                     $locked = $this->payable->lock($order);
-                    $due = $locked === null ? 0 : min($left, $this->payable->receivableMinor($locked));
+                    $receivable = $locked === null ? 0 : $this->payable->receivableMinor($locked);
+                    $due = min($left, $receivable);
                     $onItsWay = $due <= 0 && $locked !== null && $this->payable->dueMinor($locked) > 0;
 
-                    // Asked again here: the customer may have submitted an earlier payment since the request.
-                    if ($due > 0 && $this->payable->savedMethodOnly() && $this->payable->moneyOnItsWay($locked)) {
-                        $onItsWay = true;
-                        $due = 0;
+                    // Asked again here: the customer may have submitted an earlier payment since the request, or a
+                    // capture may not be in the shop's ledger yet. Unknown takes nothing.
+                    if ($due > 0 && $this->payable->savedMethodOnly()) {
+                        $coming = $this->payable->comingMinor($locked, $request['currency']);
+                        $due = $coming === null ? 0 : min($left, $receivable - $coming);
+                        $onItsWay = $due <= 0;
                     }
 
                     return $due <= 0 ? null : $this->balance->capture($hold->uuid, $due, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],

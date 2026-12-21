@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\SCommerce;
 
+use Elcreator\aFina\Documents\Issuers\OrderIdentity;
 use Elcreator\aFina\Finance\Payments\PaymentQueries;
 use Elcreator\aFina\Finance\Payments\PaymentRecord;
 use Elcreator\aFina\Finance\Payments\PaymentStatus;
@@ -19,12 +20,22 @@ final class PayableOrders
     /** Order payment statuses (sOrder::PAYMENT_STATUS_*) for which sCommerce after 1.4.2 takes no payment. */
     private const CLOSED = ['PAID', 'REFUND_REQUESTED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'DISPUTED', 'PENDING_VERIFICATION'];
 
+    private bool $lockedRead;
+
     /**
      * @param class-string<Model> $orderModel
      * @param \Closure(): int $webUser the logged-in web user's id, 0 for a guest
+     * @param bool|null $lockedRead whether aFina has PaymentQueries::onItsWay(); null: ask it
      */
-    public function __construct(private string $orderModel, private PaymentQueries $payments, private \Closure $webUser)
+    public function __construct(private string $orderModel, private PaymentQueries $payments, private \Closure $webUser, ?bool $lockedRead = null)
     {
+        $this->lockedRead = $lockedRead ?? method_exists($payments, 'onItsWay');
+    }
+
+    /** Whether comingMinor() is aFina's locked read, which knows amounts, rather than moneyOnItsWay(). */
+    public function lockedRead(): bool
+    {
+        return $this->lockedRead;
     }
 
     /** sCommerce after 1.4.2: its pay link takes only the method saved in the order and drops all other fields. */
@@ -131,6 +142,22 @@ final class PayableOrders
         }
 
         return false;
+    }
+
+    /**
+     * What is on its way for the locked order in minor units: payments the customer submitted and captures the shop's
+     * ledger does not show yet (PaymentQueries::onItsWay()). Null when a part of it is unknown or in another currency.
+     * Call it in the transaction that takes the money, after lock() and before locking rows of your own: aFina keeps
+     * the order's money locked until the commit. An older aFina without that read: null while moneyOnItsWay(), else 0.
+     */
+    public function comingMinor(Model $locked, string $currency): ?int
+    {
+        if (!$this->lockedRead) {
+            return $this->moneyOnItsWay($locked) ? null : 0;
+        }
+
+        return $this->payments->onItsWay(new OrderIdentity(GiftCardCheckout::environment($locked), GiftCardCheckout::ORDER_SOURCE, (string) $locked->getKey()))
+            ->minor($currency);
     }
 
     /** The id of the order's newest aFina payment; null when it has none. */

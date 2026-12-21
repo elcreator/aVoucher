@@ -9,6 +9,9 @@
   `/avoucher/order/pay`.** With sCommerce 1.4.2 the old buttons keep working.
 - Fixed: a gift card is no longer debited for an order cancelled, returned, refunded or disputed meanwhile, nor while an earlier
   payment of the order is on its way, e.g. a submitted SEPA debit (sCommerce after 1.4.2).
+- Changed: with aFina's locked read of the money on its way (`PaymentQueries::onItsWay()`) and sCommerce after 1.4.2, a gift
+  card takes only what is due beyond submitted payments and captures the sCommerce ledger does not show yet, and nothing
+  while a part of it is unknown; a method change is refused meanwhile. An older aFina works as before.
 - Added: the snippet `[!aVoucherOrderPay!]` shows what is due on an order, the gift card form and a button per online method.
 - Added: gift card lines whose code goes out by e-mail are declared to aFina as electronic with the reason `gift_card` (`ElectronicReasons`).
   Not declared: lines that need shipping, or with `delivery.mail` or `gift_cards.enabled` off. An older aFina without the registry works as before.

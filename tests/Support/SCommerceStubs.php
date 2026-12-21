@@ -313,6 +313,11 @@ namespace Seiger\sCommerce\Payment {
             return self::$updated ? UpdatedPaymentSummary::of($summary, $order->allowsPaymentCollection()) : $summary;
         }
 
+        public function ledgerAvailable(): bool
+        {
+            return true;
+        }
+
         public static function toMinor(mixed $amount): int
         {
             return is_numeric($amount) ? (int) round((float) $amount * 100) : 0;
