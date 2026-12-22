@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Mcp\Compat;
 use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Admin\Operations;
 use Elcreator\aVoucher\Mcp\AvoucherTool;
@@ -416,6 +417,30 @@ it('lists unknown cards for review, approves a treatment rule and classifies car
         ->and(array_column($voided['movements'], 'role'))->toBe(['memo', 'release'])
         ->and($voided['liability_minor'])->toBe(0)
         ->and(json_encode($voided))->not->toContain($other['code']);
+});
+
+it('leaves a card another manager classified after the unknown-card query alone when applying a rule', function () {
+    $raced = avoucherCard(5000);
+    $other = avoucherCard(2500);
+    $treatments = app(Treatments::class);
+    $classified = false;
+
+    // Another manager classifies the card between the unknown-card query and its card lock.
+    DB::listen(static function ($query) use ($raced, $treatments, &$classified): void {
+        if (!$classified && str_contains($query->sql, 'not exists') && str_contains($query->sql, 'avoucher_card_treatments')) {
+            $classified = true;
+            $treatments->classify($raced['id'], 'single_purpose', Carbon::now()->toDateString(), 'shop', 'Accountant: only for the spa', 'mgr:2');
+        }
+    });
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(),
+        'apply_to_unknown' => true, 'reason' => 'Accountant: usable for any goods']);
+
+    expect($classified)->toBeTrue()
+        ->and($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($raced['id'])->treatment)->toBe('single_purpose')
+        ->and(DB::table('avoucher_card_treatments')->where('code_id', $raced['id'])->count())->toBe(1)
+        ->and($treatments->latest($other['id'])->treatment)->toBe('multi_purpose');
 });
 
 it('loads no MCP class on a site without eMCP', function () {

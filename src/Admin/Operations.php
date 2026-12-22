@@ -332,6 +332,12 @@ final class Operations
                     // A card issued before SKUs were recorded matches only a rule for every SKU.
                     if (Treatments::specificity((string) $rule->sku, $known === null ? [] : [$known]) !== null) {
                         $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
+
+                        // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.
+                        if (DB::table('avoucher_card_treatments')->where('code_id', (int) $card->id)->where('treatment', '!=', Treatment::UNKNOWN)->lockForUpdate()->first(['id']) !== null) {
+                            continue;
+                        }
+
                         $classification = $treatments->classify((int) $card->id, $treatment, Carbon::parse($card->created_at)->toDateString(), $entity, $reason, $actor, (string) $rule->uuid);
                         $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
                         $applied++;
