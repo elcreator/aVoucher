@@ -332,6 +332,26 @@ it('gives a consumer a movement whose transaction committed after a later one it
         ->and($ledger->since($ledger->since($page['next'])['next'])['movements'])->toBe([]);
 });
 
+it('never renumbers a movement another reader numbered after this one listed it', function () {
+    avoucherApprove('*', Treatment::MULTI_PURPOSE);
+    [$first] = avoucherIssue('GIFT-100', 10000, '1001');
+    [$second] = avoucherIssue('GIFT-100', 2500, '1002');
+    $numbered = false;
+
+    // What a stale snapshot shows: the row is listed without a sequence another reader has given it since.
+    DB::listen(static function ($query) use ($first, &$numbered): void {
+        if (!$numbered && str_contains($query->sql, '"sequence" is null')) {
+            $numbered = true;
+            DB::table('avoucher_liability_movements')->where('code_id', $first)->update(['sequence' => 7]);
+        }
+    });
+
+    expect(app(LiabilityLedger::class)->sequence())->toBe(1)
+        ->and($numbered)->toBeTrue()
+        ->and(DB::table('avoucher_liability_movements')->where('code_id', $first)->value('sequence'))->toEqual(7)
+        ->and(DB::table('avoucher_liability_movements')->where('code_id', $second)->value('sequence'))->toEqual(1);
+});
+
 it('accepts only well-formed mappings and refuses invalid rules and days', function () {
     $mappings = LiabilityLedger::mappingsFromConfig([
         'multi_purpose' => ['issue' => ['account' => '2851'], 'bogus' => ['account' => '1'], 'redemption' => ['tax_code' => 'X']],

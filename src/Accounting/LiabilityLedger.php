@@ -147,15 +147,19 @@ final class LiabilityLedger
             $last = (int) DB::table('avoucher_liability_sequence')->where('id', 1)->lockForUpdate()->value('last');
             $ids = DB::table('avoucher_liability_movements')->whereNull('sequence')->orderBy('id')->limit($limit)->pluck('id')->all();
 
+            $numbered = 0;
+
             foreach ($ids as $id) {
-                DB::table('avoucher_liability_movements')->where('id', $id)->update(['sequence' => ++$last]);
+                // Never renumbers a row, even one a stale snapshot still shows without its sequence.
+                $numbered += $changed = DB::table('avoucher_liability_movements')->where('id', $id)->whereNull('sequence')->update(['sequence' => $last + 1]);
+                $last += $changed;
             }
 
-            if ($ids !== []) {
+            if ($numbered > 0) {
                 DB::table('avoucher_liability_sequence')->where('id', 1)->update(['last' => $last]);
             }
 
-            return count($ids);
+            return $numbered;
         });
     }
 
