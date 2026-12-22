@@ -55,8 +55,9 @@ final class Treatments
     }
 
     /**
-     * The rule in force for a card issued on `day`: the latest effective date wins, then the most
-     * specific SKU pattern, then the latest approval.
+     * The rule in force for a card issued on `day`: the most specific SKU pattern wins (an exact SKU
+     * over a prefix over `*`, so an exception survives a later general rule), then the latest
+     * effective date, then the latest approval.
      *
      * @param list<string> $skus the line's SKUs
      */
@@ -72,7 +73,7 @@ final class Treatments
                 continue;
             }
 
-            $key = [substr((string) $rule->effective_from, 0, 10), $specificity, (int) $rule->id];
+            $key = [$specificity, substr((string) $rule->effective_from, 0, 10), (int) $rule->id];
 
             if ($bestKey === null || $key > $bestKey) {
                 [$best, $bestKey] = [$rule, $key];

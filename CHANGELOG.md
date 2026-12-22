@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added: voucher treatments (ACC-19). A manager approves how gift cards are treated (`single_purpose`, `multi_purpose`,
+- Added: voucher treatments. A manager approves how gift cards are treated (`single_purpose`, `multi_purpose`,
   `promotional`, `customer_credit`) per issuing entity and SKU from a day on, with the reason; a new card is classified by
   the rule in force, or stays `unknown` for review. Nothing is assumed: without a rule every card is `unknown`.
   Run the migrations.
@@ -13,6 +13,7 @@
   release) and the voucher's tax point. Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
 - Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
   `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
+- Added: the sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` in its metadata.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
 
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its

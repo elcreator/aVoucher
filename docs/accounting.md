@@ -54,7 +54,8 @@ rule, `avoucher.giftcard.classify` for one card. aVoucher never picks one itself
 
 - **A rule** names the issuing entity (the configured `issuer`), a SKU pattern (`*`, an exact SKU, or a prefix ending in
   `*`), the treatment, the first day it applies, the reason and who approved it. A new card takes the rule in force on
-  its issue day: the latest first day, then the most specific SKU pattern, then the latest approval. A rule with
+  its issue day: the most specific SKU pattern (exact, then prefix, then `*`, so an exception survives a later general
+  rule), then the latest first day, then the latest approval. A rule with
   treatment `unknown` sends new cards back to review. Rules are never changed or deleted; a later one supersedes.
 - **A card's classification** keeps the treatment, the day it applies from, the entity, the SKU, the source (`rule`,
   `manager`, or `none` for unknown), the rule and the reason. A later classification is added beside it and applies from
@@ -82,6 +83,8 @@ instead of writing another one. A change rolled back leaves no movement.
 | `void` | A manager voided the card (`avoucher.giftcard.void`) | − what it owed | `void:<card id>` |
 | `expiry` | The card expired with money on it (`avoucher:giftcards:expiry`), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
 | `opening` | First movement of a card issued before movements were recorded: what it owed then | + balance | `opening:<card id>` |
+| `reinstatement` | An expired card is used again (its expiry was extended by hand): what the expiry released is owed again | + released amount | `reinstatement:<card id>:<last movement>` |
+| `classification` | The card was classified after it had movements; no amount | 0 | `classification:<classification id>` |
 
 - **Identifiers.** A movement names the card by its id (`avoucher_codes.uuid`) and `****-WP4C`, never by its code, and
   links the redemption, the credit and the order. Many movements of one card, and the cards of one order paid by several
@@ -92,10 +95,11 @@ instead of writing another one. A change rolled back leaves no movement.
   releases again.
 - **Recorded, not recomputed.** Each movement keeps the treatment of the card on its day and the account mapping
   (`accounting.mappings`) in force when it was written. A later rule, classification or mapping changes later movements
-  only. Two things are resolved when read, because they were no decision yet: a movement recorded as `unknown` shows the
-  card's later classification for its day (`classified_later`), and a movement recorded without a mapping shows the
-  current one (`mapping_source: current`). Its `payload_hash` then changes; a consumer books it only once the treatment is
-  known.
+  only; a movement recorded without a mapping keeps none, and the accountant maps it. A movement recorded as `unknown`
+  was no decision yet: once the card is classified it shows that classification for its day (`classified_later`) and
+  the mapping the `classification` movement kept (`mapping_source: classification`), so its `payload_hash` changes once.
+  The `classification` movement comes after the consumer's cursor: on it, read the card's movements again. A consumer
+  books a movement only once its treatment is known.
 - **Expiry** is recorded only by the command. Schedule `php artisan avoucher:giftcards:expiry` once a day when cards
   expire (`gift_cards.valid_days`).
 
@@ -118,8 +122,17 @@ To book revenue and tax once: the order's revenue and tax are booked from the or
 that card covers carries no tax again; for `redemption` (multi-purpose) the order's own tax applies. A retried delivery
 finds the same movement (same `reference` and `payload_hash`).
 
-Gaps of the consumers today: aDolibarr maps gift cards by SKU (`voucher_skus`) and payments by method code `giftcard`;
-it does not read these movements yet, so it cannot tell a promotional card's discount or a single-purpose card from a
-multi-purpose one. Until it does, the accountant uses `avoucher.giftcards` (movements per card) and books them by hand.
+The sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` (the movement's id) in
+its metadata.
+
+Gaps today:
+
+- **Every card payment is an aFina Finance capture** (method code `giftcard`), whatever the treatment: a promotional
+  card's use is a discount in its movement, but a payment in Finance and in what aDolibarr exports from it. The Finance
+  capture carries no treatment. Until aFina and aDolibarr read the treatment, book a promotional card's use from its
+  movement and reverse the payment by hand, or do not sell promotional cards as payment.
+- **aDolibarr** maps gift cards by SKU (`voucher_skus`) and payments by method code; it does not read these movements,
+  so it cannot tell a single-purpose card from a multi-purpose one. The accountant uses `avoucher.giftcards`
+  (movements per card) and books them by hand.
 
 Promo codes are discounts and never write a movement (see below).

@@ -15,7 +15,8 @@ use Illuminate\Support\Str;
  * delivery finds its movement instead of adding another (no revenue or tax twice).
  *
  * Each movement keeps the classification and the account mapping in force when it was recorded.
- * Only an unknown treatment, or a mapping that was missing, is resolved again when read.
+ * Only a movement recorded as unknown is resolved again when read, by the card's later
+ * classification and the mappings its `classification` movement kept.
  * Cards are named by their id (uuid) and `****-last4`, never by their code.
  */
 final class LiabilityLedger
@@ -58,6 +59,13 @@ final class LiabilityLedger
             $before = $balanceBeforeMinor;
         }
 
+        if ($kind === Movement::REDEMPTION && $before < $balanceBeforeMinor) {
+            // Released by an expiry, yet the holder spends it (the card was extended): owed again first.
+            $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $codeId)->max('id');
+            $this->insert($card, Movement::REINSTATEMENT, $balanceBeforeMinor - $before, $balanceBeforeMinor, 'reinstatement:' . $card->uuid . ':' . $last, [], Journal::SYSTEM, $at);
+            $before = $balanceBeforeMinor;
+        }
+
         return $this->insert($card, $kind, $amountMinor, (int) $before + $amountMinor, $reference, $links, $actor, $at);
     }
 
@@ -71,6 +79,26 @@ final class LiabilityLedger
         $owed = $this->liability($codeId) ?? $balanceMinor;
 
         return $owed > 0 ? $this->record($codeId, $kind, -$owed, $reference, $balanceMinor, $links, $actor, $at) : null;
+    }
+
+    /**
+     * Records that a card with movements was classified: no amount, so a consumer reading by cursor
+     * sees the decision. It keeps the mappings of the treatment for every kind, which its earlier
+     * movements recorded as unknown are read with. Nothing for a card without movements.
+     */
+    public function classified(int $codeId, Classification $classification, string $actor): ?object
+    {
+        $liability = $this->liability($codeId);
+        $card = $this->card($codeId);
+
+        if ($liability === null || $card === null || !$classification->known()) {
+            return null;
+        }
+
+        $reference = 'classification:' . $classification->uuid;
+
+        return DB::table('avoucher_liability_movements')->where('reference', $reference)->first()
+            ?? $this->insert($card, Movement::CLASSIFICATION, 0, $liability, $reference, [], $actor, Carbon::now(), $classification);
     }
 
     /** What the card owes after its last movement; null when it has none. */
@@ -118,11 +146,11 @@ final class LiabilityLedger
 
             if ($now->known()) {
                 [$treatment, $classification, $resolvedLater] = [$now->treatment, $now->uuid, true];
+                $kept = DB::table('avoucher_liability_movements')->where('reference', 'classification:' . $now->uuid)->value('mapping');
+                $kept = $kept === null ? [] : (array) json_decode((string) $kept, true);
+                $mapping = $kept[$row->kind] ?? $kept['*'] ?? null;
+                $mappingSource = $mapping === null ? null : 'classification';
             }
-        }
-
-        if ($mapping === null && ($mapping = $this->mapping($treatment, (string) $row->kind)) !== null) {
-            $mappingSource = 'current';
         }
 
         $liability = (int) $row->liability_minor;
@@ -200,10 +228,11 @@ final class LiabilityLedger
             ->select(['c.id', 'c.uuid', 'c.issuer', 'c.code_last4', 'g.environment', 'g.currency'])->first();
     }
 
-    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at): object
+    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null): object
     {
-        $classification = $this->treatments->at((int) $card->id, $at->toDateString(), (string) $card->issuer);
-        $mapping = $this->mapping($classification->treatment, $kind);
+        $classification ??= $this->treatments->at((int) $card->id, $at->toDateString(), (string) $card->issuer);
+        // A classification movement keeps the mappings of every kind; any other one its own.
+        $mapping = $kind === Movement::CLASSIFICATION ? ($this->mappings[$classification->treatment] ?? null) : $this->mapping($classification->treatment, $kind);
         $row = [
             'uuid' => (string) Str::uuid(),
             'reference' => $reference,

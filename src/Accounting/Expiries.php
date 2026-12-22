@@ -25,11 +25,15 @@ final class Expiries
     public function sweep(int $limit = 200, ?CarbonInterface $now = null): int
     {
         $now ??= Carbon::now();
-        $owed = 'coalesce((select m.liability_minor from avoucher_liability_movements m where m.code_id = c.id order by m.id desc limit 1), g.balance_minor)';
+        // Built with the query builder, so table prefixes apply: owed is the last movement's liability, else the balance.
+        $last = DB::table('avoucher_liability_movements as m')->select('m.liability_minor')->whereColumn('m.code_id', 'c.id')->orderByDesc('m.id')->limit(1);
+        $moved = DB::table('avoucher_liability_movements as n')->whereColumn('n.code_id', 'c.id');
         $ids = DB::table('avoucher_codes as c')->join('avoucher_gift_cards as g', 'g.code_id', '=', 'c.id')
             ->where('c.type', CodeType::GIFT_CARD)->where('c.status', CodeStatus::ACTIVE)
             ->whereNotNull('c.expires_at')->where('c.expires_at', '<=', $now)
-            ->whereRaw($owed . ' > 0')->orderBy('c.id')->limit($limit)->pluck('c.id')->all();
+            ->where(static fn ($q) => $q->where(static fn ($q) => $q->whereNotExists($moved)->where('g.balance_minor', '>', 0))
+                ->orWhere($last, '>', 0))
+            ->orderBy('c.id')->limit($limit)->pluck('c.id')->all();
         $recorded = 0;
 
         foreach ($ids as $id) {

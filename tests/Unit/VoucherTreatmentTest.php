@@ -183,16 +183,58 @@ it('keeps an unknown card for review until a manager classifies it, from its own
         ->and(array_column(avoucherMovements($card), 'role'))->toBe(['review', 'review'])
         ->and(Treatments::unknownQuery(DB::table('avoucher_codes as c'))->pluck('c.id')->all())->toBe([$card]);
 
+    // A consumer reading by cursor has seen both movements as `review`.
+    $ledger = app(LiabilityLedger::class);
+    $seen = $ledger->since();
     $before = avoucherMovements($card);
-    $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
+    $classification = $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
+    $ledger->classified($card, $classification, 'mgr:1');
+    $ledger->classified($card, $classification, 'mgr:1');
     $after = avoucherMovements($card);
+    $next = $ledger->since($seen['next'])['movements'];
 
-    expect(array_column($after, 'treatment'))->toBe(['multi_purpose', 'multi_purpose'])
-        ->and(array_column($after, 'classified_later'))->toBe([true, true])
-        ->and(array_column($after, 'mapping_source'))->toBe(['current', 'current'])
+    expect(array_column($after, 'treatment'))->toBe(['multi_purpose', 'multi_purpose', 'multi_purpose'])
+        ->and(array_column($after, 'kind'))->toBe(['issue', 'redemption', 'classification'])
+        ->and(array_column($after, 'classified_later'))->toBe([true, true, false])
+        ->and(array_column($after, 'mapping_source'))->toBe(['classification', 'classification', 'recorded'])
+        ->and($after[0]['mapping'])->toBe(['account' => '2851', 'tax_code' => 'MPV'])
+        ->and($after[1]['mapping'])->toBe(['account' => '2851', 'tax_code' => null])
         ->and($after[0]['payload_hash'])->not->toBe($before[0]['payload_hash'])
-        ->and(DB::table('avoucher_liability_movements')->pluck('treatment')->unique()->all())->toBe(['unknown'])
+        // The cursor shows the decision; then the consumer re-reads the card.
+        ->and($next)->toHaveCount(1)
+        ->and($next[0])->toMatchArray(['kind' => 'classification', 'amount_minor' => 0, 'liability_minor' => 6000, 'role' => 'memo',
+            'treatment' => 'multi_purpose', 'classification' => $classification->uuid])
+        ->and(DB::table('avoucher_liability_movements')->where('kind', '!=', 'classification')->pluck('treatment')->unique()->all())->toBe(['unknown'])
         ->and(Treatments::unknownQuery(DB::table('avoucher_codes as c'))->count())->toBe(0);
+
+    // A later mapping change moves nothing that was already decided.
+    $this->app['config']->set('cms.settings.aVoucher.accounting.mappings', ['multi_purpose' => ['*' => ['account' => '3790']]]);
+    $this->app->forgetInstance(LiabilityLedger::class);
+    expect(array_column(avoucherMovements($card), 'payload_hash'))->toBe(array_column($after, 'payload_hash'));
+});
+
+it('lets an SKU exception survive a later general rule', function () {
+    avoucherApprove('GIFT-SPV', Treatment::SINGLE_PURPOSE, '2026-01-01');
+    avoucherApprove('*', Treatment::MULTI_PURPOSE, '2026-06-01');
+    [$spv] = avoucherIssue('GIFT-SPV', 5000, '1001');
+    [$other] = avoucherIssue('GIFT-100', 5000, '1002');
+
+    expect($this->treatments->latest($spv)->treatment)->toBe(Treatment::SINGLE_PURPOSE)
+        ->and($this->treatments->latest($other)->treatment)->toBe(Treatment::MULTI_PURPOSE);
+});
+
+it('owes an expired card again before it pays once its expiry was extended', function () {
+    avoucherApprove('*', Treatment::MULTI_PURPOSE);
+    [$card] = avoucherIssue('GIFT-100', 10000);
+    DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2026-12-22 09:00:00']);
+    app(Expiries::class)->sweep();
+    DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2027-12-31 00:00:00']);
+
+    avoucherPay($card, 4000);
+
+    expect(array_column(avoucherMovements($card), 'kind'))->toBe(['issue', 'expiry', 'reinstatement', 'redemption'])
+        ->and(array_column(avoucherMovements($card), 'liability_minor'))->toBe([10000, 0, 10000, 6000])
+        ->and(array_column(avoucherMovements($card), 'role'))->toBe(['liability', 'release', 'liability', 'payment']);
 });
 
 it('keeps the original classification and mapping of a card when rules and mappings change', function () {
@@ -300,4 +342,19 @@ it('records expiries from the console command, older cards included', function (
         ->and(array_column(avoucherMovements($old), 'kind'))->toBe(['opening', 'expiry'])
         ->and(array_column(avoucherMovements($old), 'amount_minor'))->toBe([5000, -5000])
         ->and(DB::table('avoucher_liability_movements')->count())->toBe(2);
+});
+
+it('finds expired cards on a database with a table prefix', function () {
+    $this->app = avoucherBoot(['gift_cards.skus' => ['GIFT-100']], true, 'evo_');
+    $card = avoucherCard(5000, 'live', 'EUR', Carbon::parse('2026-12-01 00:00:00'))['id'];
+    $moved = avoucherCard(3000)['id'];
+    avoucherPay($moved, 1000);
+    DB::table('avoucher_codes')->where('id', $moved)->update(['expires_at' => '2026-12-01 00:00:00']);
+
+    expect(DB::connection()->getTablePrefix())->toBe('evo_')
+        ->and(app(Expiries::class)->sweep())->toBe(2)
+        ->and(app(Expiries::class)->sweep())->toBe(0)
+        ->and(array_column(avoucherMovements($card), 'kind'))->toBe(['opening', 'expiry'])
+        ->and(array_column(avoucherMovements($moved), 'kind'))->toBe(['opening', 'redemption', 'expiry'])
+        ->and(app(LiabilityLedger::class)->liability($moved))->toBe(0);
 });

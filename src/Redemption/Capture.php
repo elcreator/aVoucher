@@ -15,6 +15,9 @@ final readonly class Capture
         public string $issuer,
         public int $balanceMinor,
         public string $kind,
+        // The card's treatment and its liability movement, for the shop's ledger row.
+        public ?string $treatment = null,
+        public ?string $movementUuid = null,
     ) {
     }
 }

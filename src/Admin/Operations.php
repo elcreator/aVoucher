@@ -27,6 +27,7 @@ use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Promo\PromoRepository;
 use Elcreator\aVoucher\Promo\PromoRule;
 use Elcreator\aVoucher\Promo\PromoSettings;
+use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -330,7 +331,9 @@ final class Operations
 
                     // A card issued before SKUs were recorded matches only a rule for every SKU.
                     if (Treatments::specificity((string) $rule->sku, $known === null ? [] : [$known]) !== null) {
-                        $treatments->classify((int) $card->id, $treatment, Carbon::parse($card->created_at)->toDateString(), $entity, $reason, $actor, (string) $rule->uuid);
+                        $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
+                        $classification = $treatments->classify((int) $card->id, $treatment, Carbon::parse($card->created_at)->toDateString(), $entity, $reason, $actor, (string) $rule->uuid);
+                        $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
                         $applied++;
                     }
                 }
@@ -369,13 +372,20 @@ final class Operations
 
         $reason = $this->reason($a);
         $treatments = $this->app->make(Treatments::class);
-        $latest = $treatments->latest((int) $card->id);
+        $actor = $this->access->actorId();
 
-        if ($latest->known() && $latest->treatment !== $treatment) {
-            $this->confirmed($a);
-        }
+        DB::transaction(function () use ($treatments, $card, $treatment, $from, $reason, $actor, $a): void {
+            // Under the card lock, so a concurrent classification or movement sees this one complete.
+            $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
+            $latest = $treatments->latest((int) $card->id);
 
-        $treatments->classify((int) $card->id, $treatment, $from, (string) $card->issuer, $reason, $this->access->actorId());
+            if ($latest->known() && $latest->treatment !== $treatment) {
+                $this->confirmed($a);
+            }
+
+            $classification = $treatments->classify((int) $card->id, $treatment, $from, (string) $card->issuer, $reason, $actor);
+            $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
+        });
 
         return ['card' => $this->card($card, true)];
     }

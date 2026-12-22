@@ -232,10 +232,11 @@ final class GiftCardBalance
                     'captured_at' => $now,
                 ]);
 
-                $this->liabilities->record((int) $row->code_id, Movement::REDEMPTION, -$amount, 'redemption:' . $row->uuid, (int) $card->balance_minor,
+                $movement = $this->liabilities->record((int) $row->code_id, Movement::REDEMPTION, -$amount, 'redemption:' . $row->uuid, (int) $card->balance_minor,
                     ['redemption' => (string) $row->uuid, 'order_source' => $orderSource, 'order_local_id' => $orderLocalId], Journal::SYSTEM, $now);
                 $capture = new Capture((string) $row->uuid, (int) $row->code_id, (string) $row->code_last4, $amount, (string) $row->currency,
-                    (string) $row->environment, (string) $row->issuer, (int) $card->balance_minor - $amount, $kind);
+                    (string) $row->environment, (string) $row->issuer, (int) $card->balance_minor - $amount, $kind,
+                    $movement === null ? null : (string) $movement->treatment, $movement === null ? null : (string) $movement->uuid);
                 $this->journal->record((int) $row->code_id, 'redeemed', Journal::SYSTEM, [
                     'redemption' => $capture->uuid, 'amount_minor' => $amount, 'currency' => $capture->currency,
                     'order_source' => $orderSource, 'order_local_id' => $orderLocalId, 'balance_minor' => $capture->balanceMinor,

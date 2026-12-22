@@ -19,6 +19,11 @@ final class Movement
     public const EXPIRY = 'expiry';
     /** What a card issued before movements were kept still owed when it was first moved. */
     public const OPENING = 'opening';
+    /** An expired card is used again (its expiry was extended): what was released is owed again. */
+    public const REINSTATEMENT = 'reinstatement';
+    /** No amount: the card was classified after it had movements, so a consumer reading by cursor sees the decision. */
+    public const CLASSIFICATION = 'classification';
 
-    public const ALL = [self::ISSUE, self::REDEMPTION, self::RESTORATION, self::REFUND, self::VOID, self::EXPIRY, self::OPENING];
+    public const ALL = [self::ISSUE, self::REDEMPTION, self::RESTORATION, self::REFUND, self::VOID, self::EXPIRY, self::OPENING,
+        self::REINSTATEMENT, self::CLASSIFICATION];
 }

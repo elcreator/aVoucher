@@ -131,7 +131,8 @@ it('pays an order in full from a gift card, without a gateway', function () {
         ->and($ledger[0]->status)->toBe('captured')
         ->and($ledger[0]->amount)->toEqual('40.00')
         ->and(json_decode($ledger[0]->metadata, true))->toBe(['environment' => 'live', 'card' => '****-' . $hold->last4, 'issuer' => 'shop', 'source' => 'avoucher',
-            'afina_payment_id' => DB::table('afina_payments')->value('uuid'), 'afina_fact_id' => DB::table('afina_transactions')->value('fact_id'), 'method_code' => 'giftcard'])
+            'afina_payment_id' => DB::table('afina_payments')->value('uuid'), 'afina_fact_id' => DB::table('afina_transactions')->value('fact_id'), 'method_code' => 'giftcard',
+            'voucher_treatment' => 'unknown', 'liability_movement' => DB::table('avoucher_liability_movements')->where('kind', 'redemption')->value('uuid')])
         ->and($order->fresh()->payment_status)->toBe(3)
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000)
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)

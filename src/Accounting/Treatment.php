@@ -54,7 +54,7 @@ final class Treatment
             return self::ROLE_REVIEW;
         }
 
-        if ($kind === Movement::OPENING) {
+        if ($kind === Movement::OPENING || $kind === Movement::CLASSIFICATION) {
             return self::ROLE_MEMO;
         }
 
@@ -64,7 +64,7 @@ final class Treatment
         }
 
         return match ($kind) {
-            Movement::ISSUE, Movement::RESTORATION => self::ROLE_LIABILITY,
+            Movement::ISSUE, Movement::RESTORATION, Movement::REINSTATEMENT => self::ROLE_LIABILITY,
             Movement::REDEMPTION => self::ROLE_PAYMENT,
             default => self::ROLE_RELEASE,
         };
