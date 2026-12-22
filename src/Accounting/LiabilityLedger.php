@@ -197,8 +197,8 @@ final class LiabilityLedger
         $mappingSource = $mapping === null ? null : 'recorded';
 
         if ($treatment === Treatment::UNKNOWN) {
-            // Unknown is no decision: a later classification of the card applies, from its own effective date.
-            $now = $this->treatments->at((int) $row->code_id, substr((string) $row->occurred_at, 0, 10), (string) $row->entity);
+            // Unknown is no decision: the first classification of the card that covers its day applies, and stays.
+            $now = $this->treatments->resolved((int) $row->code_id, substr((string) $row->occurred_at, 0, 10), (string) $row->entity);
 
             if ($now->known()) {
                 [$treatment, $classification, $resolvedLater] = [$now->treatment, $now->uuid, true];

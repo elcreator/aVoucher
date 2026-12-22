@@ -245,6 +245,24 @@ it('gives a consumer every movement of a card, page by page, after its classific
         ->and($ledger->history('00000000-0000-4000-8000-000000000000'))->toBe(['movements' => [], 'next' => 0]);
 });
 
+it('keeps the first classification of an unknown movement when the card is classified again for the same day', function () {
+    [$card] = avoucherIssue('GIFT-100', 10000);
+    $ledger = app(LiabilityLedger::class);
+    $first = $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
+    $ledger->classified($card, $first, 'mgr:1');
+    $booked = avoucherMovements($card)[0];
+    $second = $this->treatments->classify($card, Treatment::SINGLE_PURPOSE, '2026-12-22', 'shop', 'Only for the spa', 'mgr:2');
+    $ledger->classified($card, $second, 'mgr:2');
+    avoucherPay($card, 1000);
+    $after = avoucherMovements($card);
+
+    // A consumer may have booked the issue under the first decision: the second one changes later movements only.
+    expect($after[0])->toBe($booked)
+        ->and($booked)->toMatchArray(['kind' => 'issue', 'treatment' => 'multi_purpose', 'classification' => $first->uuid, 'classified_later' => true])
+        ->and(array_column($after, 'treatment'))->toBe(['multi_purpose', 'multi_purpose', 'single_purpose', 'single_purpose'])
+        ->and(array_column($after, 'classification'))->toBe([$first->uuid, $first->uuid, $second->uuid, $second->uuid]);
+});
+
 it('reads what a card owes with a locking read when it records a movement under the card lock', function () {
     [$card] = avoucherIssue('GIFT-100', 10000);
     $connection = DB::connection();

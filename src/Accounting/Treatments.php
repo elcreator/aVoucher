@@ -118,6 +118,18 @@ final class Treatments
         return $row === null ? Classification::unknown($entity) : Classification::fromRow($row);
     }
 
+    /**
+     * What a movement recorded as unknown on `day` resolves to: the first known classification that covers
+     * the day. A later one never changes it, as a consumer may have booked the movement under the first.
+     */
+    public function resolved(int $codeId, string $day, ?string $entity = null): Classification
+    {
+        $row = DB::table('avoucher_card_treatments')->where('code_id', $codeId)->where('treatment', '!=', Treatment::UNKNOWN)
+            ->where('effective_from', '<=', self::day($day))->orderBy('id')->first();
+
+        return $row === null ? Classification::unknown($entity) : Classification::fromRow($row);
+    }
+
     /** The latest decision about the card, whatever its effective date; unknown when none was made. */
     public function latest(int $codeId, ?string $entity = null): Classification
     {
