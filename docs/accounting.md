@@ -107,6 +107,9 @@ instead of writing another one. A change rolled back leaves no movement.
 
 `Elcreator\aVoucher\Accounting\LiabilityLedger::since($afterSequence, $limit, 'live')` returns live movements in order,
 each with a `sequence` for the consumer's cursor and a `payload_hash`. Test movements are only returned for `test`.
+Call it outside a database transaction. A movement gets its `sequence` when `since()` first sees it committed, so one
+whose transaction commits late still comes after the cursor; until then it shows `sequence: null` elsewhere (a card's
+movements). The `payload_hash` leaves `sequence` out, so numbering does not change it.
 
 | `role` | Meaning |
 | --- | --- |

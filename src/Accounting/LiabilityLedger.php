@@ -118,17 +118,45 @@ final class LiabilityLedger
     }
 
     /**
-     * Movements after `afterId`, for an accounting consumer that keeps its own cursor (`sequence`).
+     * Movements after `afterSequence`, for an accounting consumer that keeps its own cursor (`sequence`).
+     * Call it outside a transaction: it first numbers the movements committed since the last call.
      *
      * @return array{movements: list<array<string, mixed>>, next: int}
      */
-    public function since(int $afterId = 0, int $limit = 100, string $environment = 'live'): array
+    public function since(int $afterSequence = 0, int $limit = 100, string $environment = 'live'): array
     {
-        $rows = DB::table('avoucher_liability_movements')->where('environment', $environment)->where('id', '>', $afterId)
-            ->orderBy('id')->limit(max(1, min($limit, 500)))->get()->all();
+        $this->sequence();
+        $rows = DB::table('avoucher_liability_movements')->where('environment', $environment)->where('sequence', '>', $afterSequence)
+            ->orderBy('sequence')->limit(max(1, min($limit, 500)))->get()->all();
         $movements = array_map(fn (object $row) => $this->payload($row), $rows);
 
-        return ['movements' => $movements, 'next' => $rows === [] ? $afterId : (int) end($rows)->id];
+        return ['movements' => $movements, 'next' => $rows === [] ? $afterSequence : (int) end($rows)->sequence];
+    }
+
+    /**
+     * Numbers committed movements without a sequence, oldest id first, one reader at a time. Ids are
+     * taken at insert but rows become visible at commit, so a lower id can commit after a higher one a
+     * consumer has read; numbered only once visible, it lands after that consumer's cursor instead of behind it.
+     *
+     * @return int movements numbered
+     */
+    public function sequence(int $limit = 500): int
+    {
+        return DB::transaction(static function () use ($limit): int {
+            // Locked first, so the rows below are read after any other numbering committed.
+            $last = (int) DB::table('avoucher_liability_sequence')->where('id', 1)->lockForUpdate()->value('last');
+            $ids = DB::table('avoucher_liability_movements')->whereNull('sequence')->orderBy('id')->limit($limit)->pluck('id')->all();
+
+            foreach ($ids as $id) {
+                DB::table('avoucher_liability_movements')->where('id', $id)->update(['sequence' => ++$last]);
+            }
+
+            if ($ids !== []) {
+                DB::table('avoucher_liability_sequence')->where('id', 1)->update(['last' => $last]);
+            }
+
+            return count($ids);
+        });
     }
 
     /** @return array<string, mixed> the movement as a consumer sees it, with a hash of exactly this content */
@@ -156,7 +184,7 @@ final class LiabilityLedger
         $liability = (int) $row->liability_minor;
         $payload = [
             'id' => (string) $row->uuid,
-            'sequence' => (int) $row->id,
+            'sequence' => $row->sequence === null ? null : (int) $row->sequence,
             'reference' => (string) $row->reference,
             'kind' => (string) $row->kind,
             'partial' => $row->kind === Movement::REDEMPTION && $liability > 0,
@@ -178,7 +206,8 @@ final class LiabilityLedger
             'order' => $row->order_local_id === null ? null : ['source' => (string) $row->order_source, 'id' => (string) $row->order_local_id],
             'occurred_at' => Carbon::parse($row->occurred_at)->format('Y-m-d\TH:i:s.vP'),
         ];
-        $payload['payload_hash'] = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        // The sequence is where the consumer read it, not content: a movement read before it was numbered hashes the same.
+        $payload['payload_hash'] = hash('sha256', json_encode(array_diff_key($payload, ['sequence' => true]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 
         return $payload;
     }

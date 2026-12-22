@@ -306,6 +306,32 @@ it('gives a consumer live movements only, in order, with a stable hash', functio
         ->and($ledger->since()['movements'][0]['payload_hash'])->toBe($page['movements'][0]['payload_hash']);
 });
 
+it('gives a consumer a movement whose transaction committed after a later one it has read', function () {
+    avoucherApprove('*', Treatment::MULTI_PURPOSE);
+    [$first] = avoucherIssue('GIFT-100', 10000, '1001');
+    [$second] = avoucherIssue('GIFT-100', 2500, '1002');
+    $ledger = app(LiabilityLedger::class);
+    $early = avoucherMovements($first)[0];
+
+    // The first card's movement has the lower id but its transaction is still open: not visible yet.
+    $row = (array) DB::table('avoucher_liability_movements')->where('code_id', $first)->first();
+    DB::table('avoucher_liability_movements')->where('code_id', $first)->delete();
+    $page = $ledger->since();
+
+    expect(array_column(array_column($page['movements'], 'card'), 'id'))->toBe([avoucherMovements($second)[0]['card']['id']]);
+
+    DB::table('avoucher_liability_movements')->insert($row);
+    $late = $ledger->since($page['next'])['movements'];
+
+    expect($late)->toHaveCount(1)
+        ->and($late[0]['id'])->toBe($early['id'])
+        ->and($late[0]['sequence'])->toBeGreaterThan($page['next'])
+        // Numbering does not change what the movement is.
+        ->and($early['sequence'])->toBeNull()
+        ->and($late[0]['payload_hash'])->toBe($early['payload_hash'])
+        ->and($ledger->since($ledger->since($page['next'])['next'])['movements'])->toBe([]);
+});
+
 it('accepts only well-formed mappings and refuses invalid rules and days', function () {
     $mappings = LiabilityLedger::mappingsFromConfig([
         'multi_purpose' => ['issue' => ['account' => '2851'], 'bogus' => ['account' => '1'], 'redemption' => ['tax_code' => 'X']],

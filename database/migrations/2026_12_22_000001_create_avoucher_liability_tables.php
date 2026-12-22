@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -52,6 +53,8 @@ return new class extends Migration {
         if (!Schema::hasTable('avoucher_liability_movements')) {
             Schema::create('avoucher_liability_movements', function (Blueprint $table) {
                 $table->bigIncrements('id');
+                // The consumer's cursor: given once the row is committed, so a late commit never falls behind a cursor.
+                $table->unsignedBigInteger('sequence')->nullable()->unique();
                 $table->char('uuid', 36)->unique();
                 $table->string('reference', 191)->unique(); // e.g. redemption:<uuid>; a retry finds the row
                 $table->unsignedBigInteger('code_id');
@@ -73,9 +76,19 @@ return new class extends Migration {
                 $table->string('actor', 64);
                 $table->timestamp('occurred_at', 3);
                 $table->index('code_id', 'avoucher_liability_movements_code');
-                $table->index(['environment', 'id'], 'avoucher_liability_movements_env');
+                $table->index(['environment', 'sequence'], 'avoucher_liability_movements_env');
             });
         }
+
+        // One row: the last sequence given to a movement; its row lock lets one reader number at a time.
+        if (!Schema::hasTable('avoucher_liability_sequence')) {
+            Schema::create('avoucher_liability_sequence', function (Blueprint $table) {
+                $table->unsignedTinyInteger('id')->primary();
+                $table->unsignedBigInteger('last');
+            });
+        }
+
+        DB::table('avoucher_liability_sequence')->insertOrIgnore(['id' => 1, 'last' => 0]);
     }
 
     public function down(): void
