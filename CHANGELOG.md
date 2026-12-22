@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Added: voucher treatments (ACC-19). A manager approves how gift cards are treated (`single_purpose`, `multi_purpose`,
+  `promotional`, `customer_credit`) per issuing entity and SKU from a day on, with the reason; a new card is classified by
+  the rule in force, or stays `unknown` for review. Nothing is assumed: without a rule every card is `unknown`.
+  Run the migrations.
+- Added: liability movements. Issue, redemption (partial use included), restoration onto the card, refund of the sale,
+  void and expiry each record one signed movement of what the card owes, in the transaction of the change and once per
+  reference, with the card id and `****-last4`, the classification and the account mapping (`accounting.mappings`) in
+  force. `LiabilityLedger::since()` gives them to an accounting consumer with their role (payment, discount, liability,
+  release) and the voucher's tax point. Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
+- Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
+  `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
+- Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
+
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its
   rest with another method than the one saved in the order. That sCommerce's pay link takes only the saved method and drops
   the gift card code, so aVoucher has links of its own: `POST /avoucher/order/giftcard` and `POST /avoucher/order/pay`.

@@ -75,7 +75,8 @@ Buy a gift card product and pay the order. The code appears on the thank-you pag
   sCommerce ledger, holds and races, brute-force protection and refunds.
 - [Promo codes](docs/promo-codes.md): promotions, rules, the console, checkout setup, how the discount reaches the order
   and how uses are counted.
-- [Accounting](docs/accounting.md): gift cards as a liability, promo codes before tax, notes for the Dolibarr mapping.
+- [Accounting](docs/accounting.md): voucher treatments, liability movements, promo codes before tax, notes for the Dolibarr mapping.
+- [Legal basis](docs/legal-basis.md): the law behind the treatments.
 - [AI agents (MCP)](docs/mcp.md): the `avoucher.*` eMCP tools, permissions and audit.
 - [Events for external listeners](docs/events.md): edge cache bypass, rejected codes and data subject requests.
 
