@@ -3,6 +3,8 @@
 namespace Elcreator\aVoucher\Redemption;
 
 use Carbon\Carbon;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Movement;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\Journal;
 use Illuminate\Database\QueryException;
@@ -26,7 +28,7 @@ final class GiftCardBalance
 
     private const RETRIES = 3;
 
-    public function __construct(private Journal $journal)
+    public function __construct(private Journal $journal, private LiabilityLedger $liabilities)
     {
     }
 
@@ -230,6 +232,8 @@ final class GiftCardBalance
                     'captured_at' => $now,
                 ]);
 
+                $this->liabilities->record((int) $row->code_id, Movement::REDEMPTION, -$amount, 'redemption:' . $row->uuid, (int) $card->balance_minor,
+                    ['redemption' => (string) $row->uuid, 'order_source' => $orderSource, 'order_local_id' => $orderLocalId], Journal::SYSTEM, $now);
                 $capture = new Capture((string) $row->uuid, (int) $row->code_id, (string) $row->code_last4, $amount, (string) $row->currency,
                     (string) $row->environment, (string) $row->issuer, (int) $card->balance_minor - $amount, $kind);
                 $this->journal->record((int) $row->code_id, 'redeemed', Journal::SYSTEM, [
@@ -288,8 +292,11 @@ final class GiftCardBalance
                     throw new BalanceConflict();
                 }
 
+                $card = DB::table('avoucher_gift_cards')->where('code_id', $row->code_id)->lockForUpdate()->first();
                 DB::table('avoucher_gift_cards')->where('code_id', $row->code_id)->increment('balance_minor', $amount, ['updated_at' => $now]);
                 $credit = new Credit((string) Str::uuid(), (string) $row->uuid, (int) $row->code_id, $amount, (string) $row->currency);
+                $this->liabilities->record((int) $row->code_id, Movement::RESTORATION, $amount, 'credit:' . $credit->uuid, (int) $card->balance_minor,
+                    ['redemption' => (string) $row->uuid, 'credit' => $credit->uuid, 'order_source' => $row->order_source, 'order_local_id' => $row->order_local_id], $actor, $now);
                 DB::table('avoucher_credits')->insert([
                     'uuid' => $credit->uuid,
                     'redemption_id' => $row->id,

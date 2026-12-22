@@ -9,6 +9,10 @@ use Elcreator\aFina\Admin\Access;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Admin\WriteGate;
 use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Movement;
+use Elcreator\aVoucher\Accounting\Treatment;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeRepository;
@@ -314,6 +318,8 @@ final class Operations
             if (!$codes->void((int) $codeId, $actor, $reason)) {
                 throw new AdminFailure('avoucher.conflict', 'The card changed meanwhile; read it again.', 409);
             }
+
+            $this->app->make(LiabilityLedger::class)->release((int) $codeId, Movement::VOID, 'void:' . $uuid, (int) $card->balance_minor, $actor);
         });
 
         return ['card' => $this->card($this->app->make(GiftCardRepository::class)->byUuid($uuid), true)];

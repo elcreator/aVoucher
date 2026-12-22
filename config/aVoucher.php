@@ -90,4 +90,12 @@ return [
         // Order source of the storefront pages (thank-you page and account).
         'order_source' => 'scommerce',
     ],
+
+    // Voucher liabilities for the accountant; see docs/accounting.md. Treatments are approved by a manager, never here.
+    'accounting' => [
+        // Accounts and tax codes per approved treatment and movement kind (or `*`), e.g.
+        // 'multi_purpose' => ['issue' => ['account' => '2851', 'tax_code' => 'MPV'], '*' => ['account' => '2851']].
+        // Empty: movements carry no mapping and the accountant maps them.
+        'mappings' => [],
+    ],
 ];
