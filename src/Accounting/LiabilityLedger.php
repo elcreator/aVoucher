@@ -52,7 +52,7 @@ final class LiabilityLedger
         }
 
         $at ??= Carbon::now();
-        $before = $this->liability($codeId);
+        $before = $this->owed($codeId);
 
         if ($before === null && $kind !== Movement::ISSUE) {
             $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at);
@@ -76,7 +76,7 @@ final class LiabilityLedger
             return $existing;
         }
 
-        $owed = $this->liability($codeId) ?? $balanceMinor;
+        $owed = $this->owed($codeId) ?? $balanceMinor;
 
         return $owed > 0 ? $this->record($codeId, $kind, -$owed, $reference, $balanceMinor, $links, $actor, $at) : null;
     }
@@ -88,7 +88,7 @@ final class LiabilityLedger
      */
     public function classified(int $codeId, Classification $classification, string $actor): ?object
     {
-        $liability = $this->liability($codeId);
+        $liability = $this->owed($codeId);
         $card = $this->card($codeId);
 
         if ($liability === null || $card === null || !$classification->known()) {
@@ -105,6 +105,14 @@ final class LiabilityLedger
     public function liability(int $codeId): ?int
     {
         $value = DB::table('avoucher_liability_movements')->where('code_id', $codeId)->orderByDesc('id')->value('liability_minor');
+
+        return $value === null ? null : (int) $value;
+    }
+
+    /** What the card owes, for a writer holding its lock: a locking read, as the transaction's snapshot may predate the lock. */
+    private function owed(int $codeId): ?int
+    {
+        $value = DB::table('avoucher_liability_movements')->where('code_id', $codeId)->orderByDesc('id')->lockForUpdate()->value('liability_minor');
 
         return $value === null ? null : (int) $value;
     }

@@ -245,6 +245,39 @@ it('gives a consumer every movement of a card, page by page, after its classific
         ->and($ledger->history('00000000-0000-4000-8000-000000000000'))->toBe(['movements' => [], 'next' => 0]);
 });
 
+it('reads what a card owes with a locking read when it records a movement under the card lock', function () {
+    [$card] = avoucherIssue('GIFT-100', 10000);
+    $connection = DB::connection();
+    $grammar = $connection->getQueryGrammar();
+    // SQLite has no row locks: mark them, to see which reads lock on MySQL or PostgreSQL.
+    $connection->setQueryGrammar(new class ($connection) extends Illuminate\Database\Query\Grammars\SQLiteGrammar {
+        protected function compileLock(Illuminate\Database\Query\Builder $query, $value)
+        {
+            return $value === true ? '/* for update */' : '';
+        }
+    });
+    $reads = [];
+    DB::listen(static function ($query) use (&$reads): void {
+        if (str_starts_with($query->sql, 'select "liability_minor"')) {
+            $reads[] = $query->sql;
+        }
+    });
+
+    try {
+        avoucherPay($card, 4000);
+        $classification = $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
+        app(LiabilityLedger::class)->classified($card, $classification, 'mgr:1');
+        app(LiabilityLedger::class)->release($card, Movement::VOID, 'void:test', 6000);
+    } finally {
+        $connection->setQueryGrammar($grammar);
+    }
+
+    // On repeatable read, a plain read after the card lock still sees the transaction's older snapshot.
+    expect($reads)->toHaveCount(4)
+        ->and(array_filter($reads, static fn (string $sql) => !str_contains($sql, 'for update')))->toBe([])
+        ->and(array_column(avoucherMovements($card), 'liability_minor'))->toBe([10000, 6000, 6000, 0]);
+});
+
 it('lets an SKU exception survive a later general rule', function () {
     avoucherApprove('GIFT-SPV', Treatment::SINGLE_PURPOSE, '2026-01-01');
     avoucherApprove('*', Treatment::MULTI_PURPOSE, '2026-06-01');
