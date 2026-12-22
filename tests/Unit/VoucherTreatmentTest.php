@@ -286,3 +286,18 @@ it('accepts only well-formed mappings and refuses invalid rules and days', funct
 
     expect(strlen('expiry:' . str_repeat('f', 36) . ':' . PHP_INT_MAX))->toBeLessThanOrEqual(191);
 });
+
+it('records expiries from the console command, older cards included', function () {
+    $old = avoucherCard(5000, 'live', 'EUR', Carbon::parse('2026-12-01 00:00:00'))['id'];
+    avoucherCard(2500, 'live', 'EUR', Carbon::parse('2027-06-01 00:00:00'));
+
+    $command = new Elcreator\aVoucher\Console\ExpiryCommand();
+    $command->setLaravel($this->app);
+    $output = new Symfony\Component\Console\Output\BufferedOutput();
+    $command->run(new Symfony\Component\Console\Input\ArrayInput([]), $output);
+
+    expect($output->fetch())->toContain('recorded 1 expiry movement(s)')
+        ->and(array_column(avoucherMovements($old), 'kind'))->toBe(['opening', 'expiry'])
+        ->and(array_column(avoucherMovements($old), 'amount_minor'))->toBe([5000, -5000])
+        ->and(DB::table('avoucher_liability_movements')->count())->toBe(2);
+});
