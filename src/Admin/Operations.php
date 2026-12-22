@@ -296,7 +296,8 @@ final class Operations
 
     /**
      * Approves how the cards of an entity whose SKU matches are treated from a day on. It classifies
-     * cards issued afterwards; with `apply_to_unknown` also the unknown cards issued from that day on.
+     * cards issued afterwards; with `apply_to_unknown` also the unknown cards issued from that day on
+     * that this rule wins for (a more specific rule in force keeps its cards).
      *
      * @param array<string, mixed> $a
      */
@@ -328,9 +329,11 @@ final class Operations
 
                 foreach ($cards as $card) {
                     $known = $treatments->sku((int) $card->id);
+                    $issued = Carbon::parse($card->created_at)->toDateString();
 
-                    // A card issued before SKUs were recorded matches only a rule for every SKU.
-                    if (Treatments::specificity((string) $rule->sku, $known === null ? [] : [$known]) !== null) {
+                    // Only where this rule wins on the issue day, as for a new card: an SKU exception in force (even one
+                    // that leaves the card unknown) stays. A card issued before SKUs were recorded matches only `*`.
+                    if ((int) $treatments->rule($entity, $known === null ? [] : [$known], $issued)?->id === (int) $rule->id) {
                         $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
 
                         // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.
@@ -338,7 +341,7 @@ final class Operations
                             continue;
                         }
 
-                        $classification = $treatments->classify((int) $card->id, $treatment, Carbon::parse($card->created_at)->toDateString(), $entity, $reason, $actor, (string) $rule->uuid);
+                        $classification = $treatments->classify((int) $card->id, $treatment, $issued, $entity, $reason, $actor, (string) $rule->uuid);
                         $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
                         $applied++;
                     }

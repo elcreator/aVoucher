@@ -63,7 +63,8 @@ rule, `avoucher.giftcard.classify` for one card. aVoucher never picks one itself
 - **Unknown stays unknown.** A card issued without a rule, and every card issued before treatments were recorded, is `unknown`. It is issued,
   paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards, and
   `avoucher.treatment.approve` with `apply_to_unknown=true` classifies those of the rule's entity issued from its first
-  day on whose SKU it matches (such an older card has no SKU recorded and matches only a rule for `*`).
+  day on for which it is the rule in force, as for a card issued now: a more specific rule keeps its cards, even one
+  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`).
 - **No global tax assumption.** The treatments are the EU VAT notions. For a shop outside the EU, or a card the
   accountant cannot place, leave it `unknown` or use the treatment the accountant names. aVoucher derives no rate, tax
   code or country from a treatment.

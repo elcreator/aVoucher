@@ -443,6 +443,25 @@ it('leaves a card another manager classified after the unknown-card query alone 
         ->and($treatments->latest($other['id'])->treatment)->toBe('multi_purpose');
 });
 
+it('applies a general rule only to the unknown cards it is the rule in force for', function () {
+    $treatments = app(Treatments::class);
+    $treatments->approve('shop', 'GIFT-SPV', 'unknown', Carbon::now()->toDateString(), 'Accountant: decide each spa card', 'mgr:1');
+    $spv = avoucherCard(5000);
+    $other = avoucherCard(2500);
+    $treatments->stampIssued($spv['id'], 'shop', ['GIFT-SPV'], Carbon::now());
+    $treatments->stampIssued($other['id'], 'shop', ['GIFT-100'], Carbon::now());
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(),
+        'apply_to_unknown' => true, 'reason' => 'Accountant: usable for any goods']);
+    $later = avoucherCard(1000);
+
+    // The SKU exception still wins, as it does for a card issued now.
+    expect($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($spv['id'])->treatment)->toBe('unknown')
+        ->and($treatments->latest($other['id'])->treatment)->toBe('multi_purpose')
+        ->and($treatments->stampIssued($later['id'], 'shop', ['GIFT-SPV'], Carbon::now())->treatment)->toBe('unknown');
+});
+
 it('loads no MCP class on a site without eMCP', function () {
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/no-emcp.php')) . ' 2>&1', $out, $code);
 

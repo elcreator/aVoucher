@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('avoucher.treatment.approve')]
-#[Description('Record the owner\'s or accountant\'s decision how gift cards are treated in the books, from a day on: single_purpose (tax known and due at sale), multi_purpose (taxed when spent), promotional (given away, using it is a discount), customer_credit (a credit owed to the customer) or unknown (cards wait for review). Never pick a treatment yourself: only the one the owner names. It classifies cards issued afterwards; apply_to_unknown=true also the unknown cards issued from that day on. Earlier decisions and recorded movements stay.')]
+#[Description('Record the owner\'s or accountant\'s decision how gift cards are treated in the books, from a day on: single_purpose (tax known and due at sale), multi_purpose (taxed when spent), promotional (given away, using it is a discount), customer_credit (a credit owed to the customer) or unknown (cards wait for review). Never pick a treatment yourself: only the one the owner names. It classifies cards issued afterwards; apply_to_unknown=true also the unknown cards issued from that day on that no more specific rule covers. Earlier decisions and recorded movements stay.')]
 #[IsDestructive(false)]
 class TreatmentApproveTool extends AvoucherTool implements WritesSite
 {
