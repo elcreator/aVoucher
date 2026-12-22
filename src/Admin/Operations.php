@@ -484,7 +484,9 @@ final class Operations
         }
 
         if ($journal) {
-            $out['movements'] = $this->app->make(LiabilityLedger::class)->forCard((int) $row->id, self::JOURNAL_LIMIT);
+            $movements = $this->app->make(LiabilityLedger::class)->forCard((int) $row->id, self::JOURNAL_LIMIT + 1);
+            $out['movements'] = array_slice($movements, -self::JOURNAL_LIMIT);
+            $out['movements_truncated'] = count($movements) > self::JOURNAL_LIMIT;
         }
 
         return $out;

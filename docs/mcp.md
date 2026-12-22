@@ -27,7 +27,7 @@ as `[code]`, and journal entries are shown from an allowlist of fields, masked t
 
 | Tool | Kind | Permission | Notes |
 |---|---|---|---|
-| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4` or `review=true` (cards whose treatment is unknown, with their count; at most 20); nominal, balance, status, treatment, liability, journal and liability movements |
+| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4` or `review=true` (cards whose treatment is unknown, with their count; at most 20); nominal, balance, status, treatment, liability, journal and liability movements (the last 20 each; `movements_truncated` when older movements exist, read them with `LiabilityLedger::history()`) |
 | `avoucher.promos` | read | `afina_view` | 50 per page; public codes only |
 | `avoucher.promo.stats` | read | `afina_view` | one promotion or all |
 | `avoucher.giftcard.resend` | write | `afina_manage` | the same codes, to the buyer or recipient only |

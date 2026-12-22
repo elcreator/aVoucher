@@ -99,8 +99,9 @@ instead of writing another one. A change rolled back leaves no movement.
   only; a movement recorded without a mapping keeps none, and the accountant maps it. A movement recorded as `unknown`
   was no decision yet: once the card is classified it shows that classification for its day (`classified_later`) and
   the mapping the `classification` movement kept (`mapping_source: classification`), so its `payload_hash` changes once.
-  The `classification` movement comes after the consumer's cursor: on it, read the card's movements again. A consumer
-  books a movement only once its treatment is known.
+  The `classification` movement comes after the consumer's cursor: on it, read all the card's movements again with
+  `LiabilityLedger::history($cardId, $after, $limit)` (the card id is the movement's `card.id`; oldest first, pass `next`
+  back as `$after` until a page is empty). A consumer books a movement only once its treatment is known.
 - **Expiry** is recorded only by the command. Schedule `php artisan avoucher:giftcards:expiry` once a day when cards
   expire (`gift_cards.valid_days`).
 

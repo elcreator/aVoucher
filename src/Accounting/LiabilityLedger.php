@@ -118,6 +118,22 @@ final class LiabilityLedger
     }
 
     /**
+     * Every movement of a card (its id, a uuid), oldest first, a page at a time: pass `next` back as `after`
+     * until a page comes back empty. For a consumer re-reading a card after its `classification` movement.
+     *
+     * @return array{movements: list<array<string, mixed>>, next: int}
+     */
+    public function history(string $cardUuid, int $after = 0, int $limit = 100): array
+    {
+        $codeId = DB::table('avoucher_codes')->where('uuid', strtolower($cardUuid))->value('id');
+        // A card's movements are written under its row lock, so ids grow in commit order within one card.
+        $rows = $codeId === null ? [] : DB::table('avoucher_liability_movements')->where('code_id', (int) $codeId)->where('id', '>', $after)
+            ->orderBy('id')->limit(max(1, min($limit, 500)))->get()->all();
+
+        return ['movements' => array_map(fn (object $row) => $this->payload($row), $rows), 'next' => $rows === [] ? $after : (int) end($rows)->id];
+    }
+
+    /**
      * Movements after `afterSequence`, for an accounting consumer that keeps its own cursor (`sequence`).
      * Call it outside a transaction: it first numbers the movements committed since the last call.
      *

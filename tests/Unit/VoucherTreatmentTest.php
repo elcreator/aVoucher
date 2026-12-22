@@ -213,6 +213,38 @@ it('keeps an unknown card for review until a manager classifies it, from its own
     expect(array_column(avoucherMovements($card), 'payload_hash'))->toBe(array_column($after, 'payload_hash'));
 });
 
+it('gives a consumer every movement of a card, page by page, after its classification', function () {
+    [$card] = avoucherIssue('GIFT-100', 10000);
+    avoucherPay($card, 1000, '2001');
+    avoucherPay($card, 1000, '2002');
+    avoucherPay($card, 1000, '2003');
+    $ledger = app(LiabilityLedger::class);
+    $classification = $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
+    $ledger->classified($card, $classification, 'mgr:1');
+    $uuid = (string) DB::table('avoucher_codes')->where('id', $card)->value('uuid');
+
+    $read = [];
+    $after = 0;
+    $pages = 0;
+
+    do {
+        $page = $ledger->history($uuid, $after, 2);
+        $read = [...$read, ...$page['movements']];
+        $after = $page['next'];
+        $pages++;
+    } while ($page['movements'] !== []);
+
+    // The newest-first card view cannot reach the oldest movements; the pages can, each once.
+    expect(array_column($ledger->forCard($card, 2), 'kind'))->toBe(['redemption', 'classification'])
+        ->and($pages)->toBe(4)
+        ->and(array_column($read, 'kind'))->toBe(['issue', 'redemption', 'redemption', 'redemption', 'classification'])
+        ->and(array_column($read, 'classified_later'))->toBe([true, true, true, true, false])
+        ->and(array_unique(array_column($read, 'treatment')))->toBe(['multi_purpose'])
+        ->and(array_column($read, 'payload_hash'))->toBe(array_column($ledger->forCard($card), 'payload_hash'))
+        ->and($ledger->history($uuid, $after, 2))->toBe(['movements' => [], 'next' => $after])
+        ->and($ledger->history('00000000-0000-4000-8000-000000000000'))->toBe(['movements' => [], 'next' => 0]);
+});
+
 it('lets an SKU exception survive a later general rule', function () {
     avoucherApprove('GIFT-SPV', Treatment::SINGLE_PURPOSE, '2026-01-01');
     avoucherApprove('*', Treatment::MULTI_PURPOSE, '2026-06-01');

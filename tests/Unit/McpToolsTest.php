@@ -462,6 +462,26 @@ it('applies a general rule only to the unknown cards it is the rule in force for
         ->and($treatments->stampIssued($later['id'], 'shop', ['GIFT-SPV'], Carbon::now())->treatment)->toBe('unknown');
 });
 
+it('shows the last movements of a card and says when older ones exist', function () {
+    $card = avoucherCard(5000);
+    $ledger = app(Elcreator\aVoucher\Accounting\LiabilityLedger::class);
+
+    for ($i = 0; $i < Elcreator\aVoucher\Admin\Operations::JOURNAL_LIMIT; $i++) {
+        $ledger->record($card['id'], 'redemption', -10, 'test:' . $i, 5000 - 10 * $i);
+    }
+
+    $shown = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0];
+    $ledger->record($card['id'], 'redemption', -10, 'test:last', 5000 - 10 * Elcreator\aVoucher\Admin\Operations::JOURNAL_LIMIT);
+    $more = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0];
+
+    // An opening and 20 redemptions: the opening is shown first, then drops out with the 21st redemption.
+    expect($shown['movements'])->toHaveCount(20)
+        ->and($shown['movements'][0]['kind'])->toBe('redemption')
+        ->and($shown['movements_truncated'])->toBeTrue()
+        ->and($more['movements_truncated'])->toBeTrue()
+        ->and(end($more['movements'])['reference'])->toBe('test:last');
+});
+
 it('loads no MCP class on a site without eMCP', function () {
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(avoucherPath('tests/Support/no-emcp.php')) . ' 2>&1', $out, $code);
 

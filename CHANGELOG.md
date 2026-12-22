@@ -11,6 +11,7 @@
   reference, with the card id and `****-last4`, the classification and the account mapping (`accounting.mappings`) in
   force. `LiabilityLedger::since()` gives them to an accounting consumer with their role (payment, discount, liability,
   release) and the voucher's tax point, numbered once committed so a consumer's cursor never skips a late commit.
+  `LiabilityLedger::history()` pages through all of one card's movements, for a re-read after its classification.
   Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
 - Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
   `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
