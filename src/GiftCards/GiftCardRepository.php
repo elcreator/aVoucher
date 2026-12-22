@@ -3,6 +3,7 @@
 namespace Elcreator\aVoucher\GiftCards;
 
 use Carbon\Carbon;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\CodeType;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,20 @@ final class GiftCardRepository
         return $this->query()->where('c.code_last4', strtoupper($last4))
             ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
             ->limit($limit)->get()->all();
+    }
+
+    /** @return list<object> cards without a known treatment, oldest first, at most `limit` */
+    public function unclassified(?string $environment, int $limit): array
+    {
+        return Treatments::unknownQuery($this->query())
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
+            ->orderBy('c.id')->limit($limit)->get()->all();
+    }
+
+    public function countUnclassified(?string $environment): int
+    {
+        return Treatments::unknownQuery($this->query())
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))->count();
     }
 
     public function byUuid(string $uuid): ?object

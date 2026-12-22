@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('avoucher.giftcards')]
-#[Description('Read-only. Gift cards of an order, or the cards whose code ends with given last 4 characters (at most 20): card id, masked code (****-WP4C), order, environment, status, nominal and balance in minor units, expiry, whether it was emailed, and its journal. Never the full code; never send a full code as an argument.')]
+#[Description('Read-only. Gift cards of an order, the cards whose code ends with given last 4 characters, or with review=true the cards whose accounting treatment is unknown (at most 20): card id, masked code (****-WP4C), order, environment, status, nominal and balance in minor units, expiry, whether it was emailed, treatment, what it still owes (liability), its journal and liability movements. Never the full code; never send a full code as an argument.')]
 #[IsReadOnly]
 class GiftCardsTool extends AvoucherTool
 {
@@ -28,8 +28,9 @@ class GiftCardsTool extends AvoucherTool
             'order' => $schema->string()->description('Order id in the shop, such as 1001'),
             'source' => $schema->string()->description('Order source (default: the configured one, scommerce)'),
             'last4' => $schema->string()->description('Exactly the last 4 characters of the code, such as WP4C'),
+            'review' => $schema->boolean()->description('List the cards whose treatment is unknown, oldest first, for a manager to classify'),
             'environment' => $schema->string()->description('live or test'),
-            'journal' => $schema->boolean()->description('Include each card\'s journal (default true)'),
+            'journal' => $schema->boolean()->description('Include each card\'s journal and liability movements (default true)'),
         ];
     }
 }
