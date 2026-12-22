@@ -328,12 +328,12 @@ final class Operations
                     ->where('c.created_at', '>=', $from)->orderBy('c.id')->get(['c.id', 'c.created_at']);
 
                 foreach ($cards as $card) {
-                    $known = $treatments->sku((int) $card->id);
+                    $known = $treatments->skus((int) $card->id);
                     $issued = Carbon::parse($card->created_at)->toDateString();
 
                     // Only where this rule wins on the issue day, as for a new card: an SKU exception in force (even one
                     // that leaves the card unknown) stays. A card issued before SKUs were recorded matches only `*`.
-                    if ((int) $treatments->rule($entity, $known === null ? [] : [$known], $issued)?->id === (int) $rule->id) {
+                    if ((int) $treatments->rule($entity, $known, $issued)?->id === (int) $rule->id) {
                         $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
 
                         // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.

@@ -40,6 +40,7 @@ return new class extends Migration {
                 $table->date('effective_from');
                 $table->string('entity', 64);
                 $table->string('sku', 191)->nullable();
+                $table->text('skus')->nullable(); // JSON: every SKU of the issuing line, matched against rules
                 $table->string('source', 32); // rule|manager|none
                 $table->char('rule_uuid', 36)->nullable();
                 $table->string('reason', 191)->nullable();

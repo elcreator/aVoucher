@@ -462,6 +462,20 @@ it('applies a general rule only to the unknown cards it is the rule in force for
         ->and($treatments->stampIssued($later['id'], 'shop', ['GIFT-SPV'], Carbon::now())->treatment)->toBe('unknown');
 });
 
+it('applies a rule for the product SKU to an unknown card issued for a variant with its own SKU', function () {
+    $treatments = app(Treatments::class);
+    $card = avoucherCard(5000);
+    $treatments->stampIssued($card['id'], 'shop', ['GIFT-SPV-RED', 'GIFT-SPV'], Carbon::now());
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'single_purpose', 'sku' => 'GIFT-SPV',
+        'from' => Carbon::now()->toDateString(), 'apply_to_unknown' => true, 'reason' => 'Accountant: only for the spa']);
+
+    // Matched against both SKUs, as on the issue day.
+    expect($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($card['id'])->treatment)->toBe('single_purpose')
+        ->and($treatments->skus($card['id']))->toBe(['GIFT-SPV-RED', 'GIFT-SPV']);
+});
+
 it('shows the last movements of a card and says when older ones exist', function () {
     $card = avoucherCard(5000);
     $ledger = app(Elcreator\aVoucher\Accounting\LiabilityLedger::class);

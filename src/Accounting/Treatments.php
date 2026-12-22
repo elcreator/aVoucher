@@ -88,11 +88,11 @@ final class Treatments
     {
         $day = $issuedAt->toDateString();
         $rule = $this->rule($entity, $skus, $day);
-        $sku = array_values(array_filter($skus, static fn (string $s) => $s !== ''))[0] ?? null;
+        $skus = array_values(array_unique(array_filter(array_map(static fn ($s) => mb_substr(strtoupper(trim((string) $s)), 0, 191), $skus), static fn (string $s) => $s !== '')));
 
         return $rule === null
-            ? $this->insert($codeId, Treatment::UNKNOWN, $day, $entity, $sku, self::SOURCE_NONE, null, null, Journal::SYSTEM)
-            : $this->insert($codeId, (string) $rule->treatment, $day, $entity, $sku, self::SOURCE_RULE, (string) $rule->uuid, (string) $rule->reason, Journal::SYSTEM);
+            ? $this->insert($codeId, Treatment::UNKNOWN, $day, $entity, $skus, self::SOURCE_NONE, null, null, Journal::SYSTEM)
+            : $this->insert($codeId, (string) $rule->treatment, $day, $entity, $skus, self::SOURCE_RULE, (string) $rule->uuid, (string) $rule->reason, Journal::SYSTEM);
     }
 
     /** A manager's classification of one card from `effectiveFrom` on. */
@@ -102,9 +102,8 @@ final class Treatments
             throw new \InvalidArgumentException('A card is classified with a known treatment.');
         }
 
-        $sku = DB::table('avoucher_card_treatments')->where('code_id', $codeId)->whereNotNull('sku')->orderByDesc('id')->value('sku');
         $source = $ruleUuid === null ? self::SOURCE_MANAGER : self::SOURCE_RULE;
-        $classification = $this->insert($codeId, $treatment, self::day($effectiveFrom), $entity, $sku, $source, $ruleUuid, $reason, $actor);
+        $classification = $this->insert($codeId, $treatment, self::day($effectiveFrom), $entity, $this->skus($codeId), $source, $ruleUuid, $reason, $actor);
         $this->journal->record($codeId, 'classified', $actor, ['classification' => $classification->uuid, 'treatment' => $treatment, 'reason' => mb_substr($reason, 0, 191)]);
 
         return $classification;
@@ -127,12 +126,13 @@ final class Treatments
         return $row === null ? Classification::unknown($entity) : Classification::fromRow($row);
     }
 
-    /** The SKU recorded for the card when it was issued, if any. */
-    public function sku(int $codeId): ?string
+    /** @return list<string> the SKUs of the line the card was issued for, all of which rules were matched against */
+    public function skus(int $codeId): array
     {
-        $sku = DB::table('avoucher_card_treatments')->where('code_id', $codeId)->whereNotNull('sku')->orderBy('id')->value('sku');
+        $row = DB::table('avoucher_card_treatments')->where('code_id', $codeId)->whereNotNull('sku')->orderBy('id')->first(['sku', 'skus']);
+        $skus = $row?->skus === null ? null : json_decode((string) $row->skus, true);
 
-        return $sku === null ? null : (string) $sku;
+        return is_array($skus) ? array_values(array_map('strval', $skus)) : ($row === null ? [] : [(string) $row->sku]);
     }
 
     /** @return list<array<string, string|null>> oldest first */
@@ -191,7 +191,8 @@ final class Treatments
         return $value;
     }
 
-    private function insert(int $codeId, string $treatment, string $day, string $entity, ?string $sku, string $source, ?string $ruleUuid, ?string $reason, string $actor): Classification
+    /** @param list<string> $skus upper case, the first one shown as the card's SKU */
+    private function insert(int $codeId, string $treatment, string $day, string $entity, array $skus, string $source, ?string $ruleUuid, ?string $reason, string $actor): Classification
     {
         $row = (object) [
             'uuid' => (string) Str::uuid(),
@@ -199,7 +200,8 @@ final class Treatments
             'treatment' => $treatment,
             'effective_from' => $day,
             'entity' => mb_substr($entity, 0, 64),
-            'sku' => $sku === null ? null : mb_substr(strtoupper($sku), 0, 191),
+            'sku' => $skus[0] ?? null,
+            'skus' => $skus === [] ? null : json_encode($skus, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             'source' => $source,
             'rule_uuid' => $ruleUuid,
             'reason' => $reason === null ? null : mb_substr($reason, 0, 191),
