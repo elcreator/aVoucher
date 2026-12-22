@@ -329,6 +329,26 @@ it('accepts only well-formed mappings and refuses invalid rules and days', funct
     expect(strlen('expiry:' . str_repeat('f', 36) . ':' . PHP_INT_MAX))->toBeLessThanOrEqual(191);
 });
 
+it('expires nothing when the card was extended after the sweep selected it', function () {
+    avoucherApprove('*', Treatment::MULTI_PURPOSE);
+    [$card] = avoucherIssue('GIFT-100', 10000);
+    DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2026-12-22 09:00:00']);
+    $extended = false;
+
+    // Another request extends the card between the sweep's selection and its card lock.
+    DB::listen(static function ($query) use ($card, &$extended): void {
+        if (!$extended && str_contains($query->sql, 'expires_at') && str_contains($query->sql, 'avoucher_liability_movements')) {
+            $extended = true;
+            DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2027-12-31 00:00:00']);
+        }
+    });
+
+    expect(app(Expiries::class)->sweep())->toBe(0)
+        ->and($extended)->toBeTrue()
+        ->and(array_column(avoucherMovements($card), 'kind'))->toBe(['issue'])
+        ->and(app(LiabilityLedger::class)->liability($card))->toBe(10000);
+});
+
 it('records expiries from the console command, older cards included', function () {
     $old = avoucherCard(5000, 'live', 'EUR', Carbon::parse('2026-12-01 00:00:00'))['id'];
     avoucherCard(2500, 'live', 'EUR', Carbon::parse('2027-06-01 00:00:00'));

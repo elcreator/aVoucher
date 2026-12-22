@@ -37,9 +37,15 @@ final class Expiries
         $recorded = 0;
 
         foreach ($ids as $id) {
-            $recorded += DB::transaction(function () use ($id): int {
+            $recorded += DB::transaction(function () use ($id, $now): int {
                 $card = DB::table('avoucher_gift_cards')->where('code_id', $id)->lockForUpdate()->first();
-                $code = DB::table('avoucher_codes')->where('id', $id)->first();
+                $code = DB::table('avoucher_codes')->where('id', $id)->lockForUpdate()->first();
+
+                // Voided or extended since it was selected: nothing expires.
+                if ($code->status !== CodeStatus::ACTIVE || $code->expires_at === null || Carbon::parse($code->expires_at)->greaterThan($now)) {
+                    return 0;
+                }
+
                 // The last movement is part of the reference, so a retry finds it and a later credit expires anew.
                 $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $id)->max('id');
 
