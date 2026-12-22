@@ -149,7 +149,7 @@ Every card payment is one row of the sCommerce payments ledger, written with `Pa
 | `status` | `captured` (holds never reach the ledger) |
 | `provider` | `giftcard-live`, or `giftcard-test` for test orders (`SCommerceLedger::provider()`) |
 | `providerRef` | the redemption id (`avoucher_redemptions.uuid`) |
-| `metadata` | `environment`, `card` (`****-WP4C`), `issuer`, `source: avoucher`, `afina_payment_id`, `afina_fact_id`, `method_code` |
+| `metadata` | `environment`, `card` (`****-WP4C`), `issuer`, `source: avoucher`, `afina_payment_id`, `afina_fact_id`, `method_code`, and for payments recorded with [liability movements](accounting.md#liability-movements) `voucher_treatment` and `liability_movement` |
 
 The provider key is the one aFina's ledger consumer (`afina/scommerce/ledger.v1`) derives from the `PaymentCaptured`
 (`<provider>-<environment>`), and the reference is the same. When that consumer handles the card's event, `PaymentFlow`

@@ -9,6 +9,10 @@ use Elcreator\aFina\Admin\Access;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Admin\WriteGate;
 use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Movement;
+use Elcreator\aVoucher\Accounting\Treatment;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeRepository;
@@ -23,6 +27,7 @@ use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Promo\PromoRepository;
 use Elcreator\aVoucher\Promo\PromoRule;
 use Elcreator\aVoucher\Promo\PromoSettings;
+use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\DB;
 
@@ -48,10 +53,10 @@ final class Operations
 
     /** Journal data keys an answer may show; anything else (now or added later) stays out. */
     private const JOURNAL_KEYS = ['redemption', 'credit', 'amount_minor', 'currency', 'balance_minor', 'order_source', 'order_local_id',
-        'promotion', 'batch', 'count', 'cards', 'reason'];
+        'promotion', 'batch', 'count', 'cards', 'reason', 'treatment', 'classification', 'rule'];
 
     /** Journal keys that hold ids aVoucher wrote (UUIDs): shown as they are, any other value is redacted. */
-    private const JOURNAL_ID_KEYS = ['redemption', 'credit', 'batch'];
+    private const JOURNAL_ID_KEYS = ['redemption', 'credit', 'batch', 'classification', 'rule'];
 
     private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
@@ -79,15 +84,20 @@ final class Operations
         $this->access->require(Permissions::VIEW);
         $order = $this->text($a, 'order', 64);
         $last4 = $this->text($a, 'last4', 64);
+        $review = $this->flag($a, 'review');
         $environment = $this->environment($a);
 
-        if (($order === '') === ($last4 === '')) {
-            throw AdminFailure::invalid('order', 'Give either order (the order id) or last4 (the last 4 characters of the card code).');
+        if ((int) ($order !== '') + (int) ($last4 !== '') + (int) $review !== 1) {
+            throw AdminFailure::invalid('order', 'Give either order (the order id), last4 (the last 4 characters of the card code) or review=true (cards whose treatment is unknown).');
         }
 
         $cards = $this->app->make(GiftCardRepository::class);
+        $extra = [];
 
-        if ($order !== '') {
+        if ($review) {
+            $rows = $cards->unclassified($environment, self::CARD_LIMIT + 1);
+            $extra = ['unclassified' => $cards->countUnclassified($environment)];
+        } elseif ($order !== '') {
             $rows = $cards->forOrder($this->orderSource($a), $order, $environment);
         } else {
             // Never echoed: an argument that is longer may be a whole code.
@@ -104,7 +114,17 @@ final class Operations
         return [
             'cards' => array_map(fn (object $row) => $this->card($row, $journal), array_slice($rows, 0, self::CARD_LIMIT)),
             'truncated' => $truncated,
-        ];
+        ] + $extra;
+    }
+
+    /** @param array<string, mixed> $a */
+    public function treatments(array $a): array
+    {
+        $this->access->require(Permissions::VIEW);
+        $entity = $this->text($a, 'entity', 64);
+
+        return ['rules' => array_map(fn (object $row) => $this->rule($row),
+            $this->app->make(Treatments::class)->rules($entity === '' ? null : $entity, self::PAGE_LIMIT))];
     }
 
     /** @param array<string, mixed> $a */
@@ -274,6 +294,111 @@ final class Operations
         return ['promotion' => $this->promotion($promos->find($id))];
     }
 
+    /**
+     * Approves how the cards of an entity whose SKU matches are treated from a day on. It classifies
+     * cards issued afterwards; with `apply_to_unknown` also the unknown cards issued from that day on
+     * that this rule wins for (a more specific rule in force keeps its cards).
+     *
+     * @param array<string, mixed> $a
+     */
+    public function treatmentApprove(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $treatment = $this->treatment($a, Treatment::ALL);
+        $from = $this->day($a, 'from');
+
+        if ($from === null) {
+            throw AdminFailure::invalid('from', 'from is required: the first day (YYYY-MM-DD) the treatment applies.');
+        }
+
+        $entity = $this->text($a, 'entity', 64);
+        $entity = $entity !== '' ? $entity : $this->app->make(GiftCardSettings::class)->issuer;
+        $sku = $this->text($a, 'sku', 191);
+        $reason = $this->reason($a);
+        $actor = $this->access->actorId();
+        $treatments = $this->app->make(Treatments::class);
+
+        [$rule, $applied] = DB::transaction(function () use ($treatments, $entity, $sku, $treatment, $from, $reason, $actor, $a): array {
+            $rule = $treatments->approve($entity, $sku, $treatment, $from, $reason, $actor);
+            $applied = 0;
+
+            if ($treatment !== Treatment::UNKNOWN && $this->flag($a, 'apply_to_unknown')) {
+                $cards = Treatments::unknownQuery(DB::table('avoucher_codes as c'))->where('c.type', 'gift_card')->where('c.issuer', $entity)
+                    ->where('c.created_at', '>=', $from)->orderBy('c.id')->get(['c.id', 'c.created_at']);
+
+                foreach ($cards as $card) {
+                    $known = $treatments->skus((int) $card->id);
+                    $issued = Carbon::parse($card->created_at)->toDateString();
+
+                    // Only where this rule wins on the issue day, as for a new card: an SKU exception in force (even one
+                    // that leaves the card unknown) stays. A card issued before SKUs were recorded matches only `*`.
+                    if ((int) $treatments->rule($entity, $known, $issued)?->id === (int) $rule->id) {
+                        $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
+
+                        // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.
+                        if (DB::table('avoucher_card_treatments')->where('code_id', (int) $card->id)->where('treatment', '!=', Treatment::UNKNOWN)->lockForUpdate()->first(['id']) !== null) {
+                            continue;
+                        }
+
+                        $classification = $treatments->classify((int) $card->id, $treatment, $issued, $entity, $reason, $actor, (string) $rule->uuid);
+                        $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
+                        $applied++;
+                    }
+                }
+            }
+
+            return [$rule, $applied];
+        });
+
+        return ['rule' => $this->rule($rule), 'classified' => $applied];
+    }
+
+    /**
+     * Classifies one card from a day on (default: its issue day). Changing a known treatment needs
+     * `confirm`; movements already recorded keep the treatment they were recorded under.
+     *
+     * @param array<string, mixed> $a
+     */
+    public function giftcardClassify(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $uuid = strtolower($this->required($a, 'card', 36));
+
+        if (preg_match(self::UUID, $uuid) !== 1) {
+            throw AdminFailure::invalid('card', 'card is the card id (uuid) from avoucher.giftcards.');
+        }
+
+        $treatment = $this->treatment($a, Treatment::KNOWN);
+        $card = $this->app->make(GiftCardRepository::class)->byUuid($uuid) ?? throw AdminFailure::notFound('No gift card with that id; look it up with avoucher.giftcards.');
+        $issued = Carbon::parse($card->created_at)->toDateString();
+        $from = $this->day($a, 'from') ?? $issued;
+
+        if ($from < $issued) {
+            throw AdminFailure::invalid('from', 'from is on or after the day the card was issued.');
+        }
+
+        $reason = $this->reason($a);
+        $treatments = $this->app->make(Treatments::class);
+        $actor = $this->access->actorId();
+
+        DB::transaction(function () use ($treatments, $card, $treatment, $from, $reason, $actor, $a): void {
+            // Under the card lock, so a concurrent classification or movement sees this one complete.
+            $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
+            $latest = $treatments->latest((int) $card->id);
+
+            if ($latest->known() && $latest->treatment !== $treatment) {
+                $this->confirmed($a);
+            }
+
+            $classification = $treatments->classify((int) $card->id, $treatment, $from, (string) $card->issuer, $reason, $actor);
+            $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
+        });
+
+        return ['card' => $this->card($card, true)];
+    }
+
     /** @param array<string, mixed> $a */
     public function giftcardVoid(array $a): array
     {
@@ -314,6 +439,8 @@ final class Operations
             if (!$codes->void((int) $codeId, $actor, $reason)) {
                 throw new AdminFailure('avoucher.conflict', 'The card changed meanwhile; read it again.', 409);
             }
+
+            $this->app->make(LiabilityLedger::class)->release((int) $codeId, Movement::VOID, 'void:' . $uuid, (int) $card->balance_minor, $actor);
         });
 
         return ['card' => $this->card($this->app->make(GiftCardRepository::class)->byUuid($uuid), true)];
@@ -342,6 +469,8 @@ final class Operations
             'expires_at' => self::time($row->expires_at),
             'issued_at' => self::time($row->created_at),
             'mailed' => $row->mailed_at !== null,
+            'treatment' => $this->app->make(Treatments::class)->latest((int) $row->id, (string) $row->issuer)->toArray(),
+            'liability_minor' => $this->app->make(LiabilityLedger::class)->liability((int) $row->id),
         ];
 
         if ($journal) {
@@ -354,7 +483,29 @@ final class Operations
             ], array_slice($entries, -self::JOURNAL_LIMIT));
         }
 
+        if ($journal) {
+            $movements = $this->app->make(LiabilityLedger::class)->forCard((int) $row->id, self::JOURNAL_LIMIT + 1);
+            $out['movements'] = array_slice($movements, -self::JOURNAL_LIMIT);
+            $out['movements_truncated'] = count($movements) > self::JOURNAL_LIMIT;
+        }
+
         return $out;
+    }
+
+    /** @return array<string, mixed> */
+    private function rule(object $row): array
+    {
+        return [
+            'id' => (string) $row->uuid,
+            'entity' => (string) $row->entity,
+            'sku' => (string) $row->sku,
+            'treatment' => (string) $row->treatment,
+            'effective_from' => substr((string) $row->effective_from, 0, 10),
+            'source' => (string) $row->source,
+            'reason' => self::redact((string) $row->reason),
+            'actor' => self::redact((string) $row->actor),
+            'approved_at' => self::time($row->created_at),
+        ];
     }
 
     /**
@@ -530,6 +681,33 @@ final class Operations
     {
         if (!$this->flag($a, 'confirm')) {
             throw AdminFailure::invalid('confirm', 'This cannot be undone: tell the owner exactly what will happen and call again with confirm=true only after they agreed.');
+        }
+    }
+
+    /** @param list<string> $allowed */
+    private function treatment(array $a, array $allowed): string
+    {
+        $treatment = $this->required($a, 'treatment', 32);
+
+        if (!in_array($treatment, $allowed, true)) {
+            throw AdminFailure::invalid('treatment', 'treatment is one of: ' . implode(', ', $allowed) . '.');
+        }
+
+        return $treatment;
+    }
+
+    private function day(array $a, string $key): ?string
+    {
+        $value = $this->text($a, $key, 10);
+
+        if ($value === '') {
+            return null;
+        }
+
+        try {
+            return Treatments::day($value);
+        } catch (\InvalidArgumentException) {
+            throw AdminFailure::invalid($key, "{$key} is a day, such as 2026-12-22.");
         }
     }
 

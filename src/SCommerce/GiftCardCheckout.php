@@ -293,7 +293,8 @@ final class GiftCardCheckout
             $capture->uuid,
             null,
             ['environment' => $environment, 'card' => CodeVault::mask($capture->last4), 'issuer' => $capture->issuer, 'source' => 'avoucher',
-                'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME],
+                'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME]
+                + ($capture->movementUuid === null ? [] : ['voucher_treatment' => $capture->treatment, 'liability_movement' => $capture->movementUuid]),
         ));
     }
 

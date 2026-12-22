@@ -25,7 +25,7 @@ return [
 ];
 ```
 
-The merge is shallow: the package calls `mergeConfigFrom`, which merges only the top-level keys. A section (`codes`, `gift_cards`, `redeem`, `promo`, `mcp` or `delivery`) that you set in the override file replaces the whole default section. Keys you leave out of it are not taken from `config/aVoucher.php` and not from the environment variables. So when you override one key of a section, copy the whole section and set every key in it. The example above sets both `codes` keys for this reason.
+The merge is shallow: the package calls `mergeConfigFrom`, which merges only the top-level keys. A section (`codes`, `gift_cards`, `redeem`, `promo`, `mcp`, `delivery` or `accounting`) that you set in the override file replaces the whole default section. Keys you leave out of it are not taken from `config/aVoucher.php` and not from the environment variables. So when you override one key of a section, copy the whole section and set every key in it. The example above sets both `codes` keys for this reason.
 
 ### Precedence
 
@@ -113,6 +113,14 @@ See [AI agents (MCP)](mcp.md).
 | `mcp.enabled` | `AVOUCHER_MCP` | bool, `true` | Offer the `avoucher.*` tools through eMCP when it is installed. |
 | `mcp.server` | none | string, `content` | eMCP server handle the tools join. |
 
+## Accounting
+
+See [Accounting](accounting.md). Treatments are approved by a manager (MCP), never in the config.
+
+| Key | Environment variable | Type, default | Meaning |
+| --- | --- | --- | --- |
+| `accounting.mappings` | none | map, empty | Account and tax code per approved treatment and movement kind (or `*`), from your accountant, for example `'multi_purpose' => ['issue' => ['account' => '2851', 'tax_code' => 'MPV'], '*' => ['account' => '2851']]`. Each movement keeps the mapping in force when it was recorded. Empty: movements carry no mapping. See [Liability movements](accounting.md#liability-movements). |
+
 ## Other places
 
 | Where | What |
@@ -120,6 +128,6 @@ See [AI agents (MCP)](mcp.md).
 | Snippet `[!aVoucherCodes? &for=`account`!]` | `&for` is `thankyou` (default) or `account`. The snippets `[!aVoucherGiftCard!]` and `[!aVoucherPromo!]` take no parameters. |
 | Snippet `[!aVoucherOrderPay? &order=`<identifier>`!]` | Pays a placed order or its rest. `&order` defaults to the request field `order`. See [Paying a placed order](paying-with-gift-cards.md#paying-a-placed-order). |
 | sCommerce payment methods | The method row `giftcard` is created by `php artisan avoucher:giftcards:payment-method`. Switching it off in the sCommerce admin has the same effect as `redeem.enabled = false`. |
-| Scheduler | Run `php artisan avoucher:giftcards:release-holds`, for example every 5 minutes. |
+| Scheduler | Run `php artisan avoucher:giftcards:release-holds`, for example every 5 minutes, and `php artisan avoucher:giftcards:expiry` once a day when cards expire. |
 | Permissions | None of its own. The console and MCP tools use aFina's `afina_view` and `afina_manage`. |
 | aFina minimisation policy | aVoucher adds an allowlist policy for its consumers unless you configured one for the same consumer id under `cms.settings.aFina.minimisation.recipients`. See [aFina configuration](https://github.com/elcreator/aFina/blob/main/docs/configuration.md). |

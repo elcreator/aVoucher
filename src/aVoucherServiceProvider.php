@@ -6,12 +6,15 @@ use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Security\Crypt;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\CodeGenerator;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Codes\Keys;
 use Elcreator\aVoucher\Codes\KeyStore;
+use Elcreator\aVoucher\Console\ExpiryCommand;
 use Elcreator\aVoucher\Console\GiftCardsCommand;
 use Elcreator\aVoucher\Console\PromoCreateCommand;
 use Elcreator\aVoucher\Console\PromoDisableCommand;
@@ -120,6 +123,10 @@ class aVoucherServiceProvider extends ServiceProvider
             return $key !== '' ? Keys::fromEncoded($key) : Keys::fromRaw((new KeyStore($app->make(Crypt::class)))->master());
         });
         $this->app->singleton(Journal::class);
+        $this->app->singleton(Treatments::class);
+        $this->app->singleton(LiabilityLedger::class, static fn ($app) => new LiabilityLedger(
+            $app->make(Treatments::class), LiabilityLedger::mappingsFromConfig($config($app, 'accounting.mappings', [])),
+        ));
         $this->app->singleton(CodeGenerator::class, static fn ($app) => new CodeGenerator((int) $config($app, 'codes.length', 16), (int) $config($app, 'codes.group', 4)));
         $this->app->singleton(CodeVault::class, static fn ($app) => new CodeVault(static fn () => $app->make(Keys::class), $app->make(Crypt::class)));
         $this->app->singleton(CodeRepository::class);
@@ -300,7 +307,7 @@ class aVoucherServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->commands([GiftCardsCommand::class, ReleaseHoldsCommand::class,
+        $this->commands([GiftCardsCommand::class, ReleaseHoldsCommand::class, ExpiryCommand::class,
             PromoCreateCommand::class, PromoGenerateCommand::class, PromoStatsCommand::class, PromoDisableCommand::class]);
 
         if ($this->app->bound('router')) {

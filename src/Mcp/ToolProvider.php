@@ -16,7 +16,7 @@ final class ToolProvider implements Contract
     public const TOOLS = [
         Tools\GiftCardsTool::class, Tools\PromosTool::class, Tools\PromoStatsTool::class,
         Tools\GiftCardResendTool::class, Tools\PromoCreateTool::class, Tools\PromoDisableTool::class,
-        Tools\GiftCardVoidTool::class,
+        Tools\GiftCardVoidTool::class, Tools\TreatmentsTool::class, Tools\TreatmentApproveTool::class, Tools\GiftCardClassifyTool::class,
     ];
 
     public function server(): string

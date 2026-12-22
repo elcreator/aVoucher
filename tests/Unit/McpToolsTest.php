@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Mcp\Compat;
 use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Admin\Operations;
 use Elcreator\aVoucher\Mcp\AvoucherTool;
@@ -74,8 +75,8 @@ afterEach(function () {
     Carbon::setTestNow();
 });
 
-const AVOUCHER_MCP_READS = ['giftcards' => ['order' => '900'], 'promos' => [], 'promoStats' => []];
-const AVOUCHER_MCP_WRITES = ['giftcardResend', 'promoCreate', 'promoDisable', 'giftcardVoid'];
+const AVOUCHER_MCP_READS = ['giftcards' => ['order' => '900'], 'promos' => [], 'promoStats' => [], 'treatments' => []];
+const AVOUCHER_MCP_WRITES = ['giftcardResend', 'promoCreate', 'promoDisable', 'giftcardVoid', 'treatmentApprove', 'giftcardClassify'];
 
 it('refuses every tool without a manager identity, whatever the arguments say', function () {
     avoucherMcpAs(0, [Permissions::VIEW, Permissions::MANAGE]);
@@ -112,7 +113,10 @@ it('reuses aFina\'s permissions: afina_view to read, afina_manage to change anyt
         ->and(Tools\GiftCardResendTool::permission())->toBe(Permissions::MANAGE)
         ->and(Tools\PromoCreateTool::permission())->toBe(Permissions::MANAGE)
         ->and(Tools\PromoDisableTool::permission())->toBe(Permissions::MANAGE)
-        ->and(Tools\GiftCardVoidTool::permission())->toBe(Permissions::MANAGE);
+        ->and(Tools\GiftCardVoidTool::permission())->toBe(Permissions::MANAGE)
+        ->and(Tools\TreatmentsTool::permission())->toBe(Permissions::VIEW)
+        ->and(Tools\TreatmentApproveTool::permission())->toBe(Permissions::MANAGE)
+        ->and(Tools\GiftCardClassifyTool::permission())->toBe(Permissions::MANAGE);
 });
 
 it('looks gift cards up by order or last 4 with balance, status and journal, never the code', function () {
@@ -346,7 +350,7 @@ it('refuses writes on an eMCP that cannot gate them, but still reads', function 
         ->and(AvoucherTool::operations()->promos([]))->toHaveKey('promotions');
 });
 
-it('offers seven avoucher tools to eMCP with the right markers, only when enabled', function () {
+it('offers ten avoucher tools to eMCP with the right markers, only when enabled', function () {
     $registry = new ToolRegistry();
     $this->app->instance(ToolRegistry::class, $registry);
     (new aVoucherServiceProvider($this->app))->boot();
@@ -354,7 +358,7 @@ it('offers seven avoucher tools to eMCP with the right markers, only when enable
 
     expect($registry->rejected)->toBe([])
         ->and($names)->toBe(['avoucher.giftcards', 'avoucher.promos', 'avoucher.promo.stats', 'avoucher.giftcard.resend', 'avoucher.promo.create',
-            'avoucher.promo.disable', 'avoucher.giftcard.void'])
+            'avoucher.promo.disable', 'avoucher.giftcard.void', 'avoucher.treatments', 'avoucher.treatment.approve', 'avoucher.giftcard.classify'])
         ->and((new Tools\GiftCardsTool())->annotations())->toBe(['readOnlyHint' => true])
         ->and((new Tools\PromoCreateTool())->annotations())->toBe(['destructiveHint' => false])
         ->and(is_subclass_of(Tools\GiftCardResendTool::class, WritesSite::class))->toBeTrue()
@@ -372,6 +376,124 @@ it('offers seven avoucher tools to eMCP with the right markers, only when enable
     (new aVoucherServiceProvider($this->app))->boot();
 
     expect($off->tools)->toBe([]);
+});
+
+it('lists unknown cards for review, approves a treatment rule and classifies cards with the manager and reason', function () {
+    $old = avoucherCard(5000);
+    $other = avoucherCard(2500);
+    $uuid = static fn (array $card) => (string) DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid');
+
+    $review = avoucherMcpCall(Tools\GiftCardsTool::class, ['review' => true]);
+    expect($review['data']['unclassified'])->toBe(2)
+        ->and($review['data']['cards'][0]['treatment'])->toMatchArray(['value' => 'unknown', 'source' => 'none', 'classification' => null])
+        ->and($review['data']['cards'][0]['liability_minor'])->toBeNull()
+        ->and(avoucherMcpError('giftcards', ['review' => true, 'order' => '900'])->error)->toBe('invalid');
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(),
+        'apply_to_unknown' => true, 'reason' => 'Accountant: usable for any goods']);
+    expect($approved['ok'])->toBeTrue()
+        ->and($approved['data']['classified'])->toBe(2)
+        ->and($approved['data']['rule'])->toMatchArray(['entity' => 'shop', 'sku' => '*', 'treatment' => 'multi_purpose', 'source' => 'manager',
+            'reason' => 'Accountant: usable for any goods', 'actor' => 'mcp:' . AVOUCHER_MCP_MANAGER])
+        ->and(avoucherMcpCall(Tools\TreatmentsTool::class)['data']['rules'])->toHaveCount(1)
+        ->and(avoucherMcpCall(Tools\GiftCardsTool::class, ['review' => true])['data']['unclassified'])->toBe(0);
+
+    // A decided treatment changes only with confirm=true; the change is journaled with the reason.
+    $args = ['card' => $uuid($old), 'treatment' => 'single_purpose', 'reason' => 'Accountant: only for the spa'];
+    expect(avoucherMcpError('giftcardClassify', $args)->error)->toBe('invalid')
+        ->and(avoucherMcpError('giftcardClassify', ['treatment' => 'unknown'] + $args)->error)->toBe('invalid')
+        ->and(avoucherMcpError('giftcardClassify', ['from' => '2000-01-01', 'confirm' => true] + $args)->error)->toBe('invalid')
+        ->and(avoucherMcpError('treatmentApprove', ['treatment' => 'vat_free', 'from' => '2026-01-01', 'reason' => 'x'])->error)->toBe('invalid')
+        ->and(avoucherMcpError('treatmentApprove', ['treatment' => 'multi_purpose', 'from' => '2026-13-01', 'reason' => 'x'])->error)->toBe('invalid');
+
+    $changed = avoucherMcpCall(Tools\GiftCardClassifyTool::class, ['confirm' => true] + $args)['data']['card'];
+    expect($changed['treatment'])->toMatchArray(['value' => 'single_purpose', 'source' => 'manager', 'reason' => 'Accountant: only for the spa'])
+        ->and(end($changed['journal']))->toMatchArray(['action' => 'classified', 'actor' => 'mcp:' . AVOUCHER_MCP_MANAGER,
+            'data' => ['classification' => $changed['treatment']['classification'], 'treatment' => 'single_purpose', 'reason' => 'Accountant: only for the spa']]);
+
+    // Voiding records a release of what the card owed, under the treatment in force.
+    $voided = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($other), 'reason' => 'order refunded', 'confirm' => true])['data']['card'];
+    expect(array_column($voided['movements'], 'kind'))->toBe(['opening', 'void'])
+        ->and(array_column($voided['movements'], 'role'))->toBe(['memo', 'release'])
+        ->and($voided['liability_minor'])->toBe(0)
+        ->and(json_encode($voided))->not->toContain($other['code']);
+});
+
+it('leaves a card another manager classified after the unknown-card query alone when applying a rule', function () {
+    $raced = avoucherCard(5000);
+    $other = avoucherCard(2500);
+    $treatments = app(Treatments::class);
+    $classified = false;
+
+    // Another manager classifies the card between the unknown-card query and its card lock.
+    DB::listen(static function ($query) use ($raced, $treatments, &$classified): void {
+        if (!$classified && str_contains($query->sql, 'not exists') && str_contains($query->sql, 'avoucher_card_treatments')) {
+            $classified = true;
+            $treatments->classify($raced['id'], 'single_purpose', Carbon::now()->toDateString(), 'shop', 'Accountant: only for the spa', 'mgr:2');
+        }
+    });
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(),
+        'apply_to_unknown' => true, 'reason' => 'Accountant: usable for any goods']);
+
+    expect($classified)->toBeTrue()
+        ->and($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($raced['id'])->treatment)->toBe('single_purpose')
+        ->and(DB::table('avoucher_card_treatments')->where('code_id', $raced['id'])->count())->toBe(1)
+        ->and($treatments->latest($other['id'])->treatment)->toBe('multi_purpose');
+});
+
+it('applies a general rule only to the unknown cards it is the rule in force for', function () {
+    $treatments = app(Treatments::class);
+    $treatments->approve('shop', 'GIFT-SPV', 'unknown', Carbon::now()->toDateString(), 'Accountant: decide each spa card', 'mgr:1');
+    $spv = avoucherCard(5000);
+    $other = avoucherCard(2500);
+    $treatments->stampIssued($spv['id'], 'shop', ['GIFT-SPV'], Carbon::now());
+    $treatments->stampIssued($other['id'], 'shop', ['GIFT-100'], Carbon::now());
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(),
+        'apply_to_unknown' => true, 'reason' => 'Accountant: usable for any goods']);
+    $later = avoucherCard(1000);
+
+    // The SKU exception still wins, as it does for a card issued now.
+    expect($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($spv['id'])->treatment)->toBe('unknown')
+        ->and($treatments->latest($other['id'])->treatment)->toBe('multi_purpose')
+        ->and($treatments->stampIssued($later['id'], 'shop', ['GIFT-SPV'], Carbon::now())->treatment)->toBe('unknown');
+});
+
+it('applies a rule for the product SKU to an unknown card issued for a variant with its own SKU', function () {
+    $treatments = app(Treatments::class);
+    $card = avoucherCard(5000);
+    $treatments->stampIssued($card['id'], 'shop', ['GIFT-SPV-RED', 'GIFT-SPV'], Carbon::now());
+
+    $approved = avoucherMcpCall(Tools\TreatmentApproveTool::class, ['treatment' => 'single_purpose', 'sku' => 'GIFT-SPV',
+        'from' => Carbon::now()->toDateString(), 'apply_to_unknown' => true, 'reason' => 'Accountant: only for the spa']);
+
+    // Matched against both SKUs, as on the issue day.
+    expect($approved['data']['classified'])->toBe(1)
+        ->and($treatments->latest($card['id'])->treatment)->toBe('single_purpose')
+        ->and($treatments->skus($card['id']))->toBe(['GIFT-SPV-RED', 'GIFT-SPV']);
+});
+
+it('shows the last movements of a card and says when older ones exist', function () {
+    $card = avoucherCard(5000);
+    $ledger = app(Elcreator\aVoucher\Accounting\LiabilityLedger::class);
+
+    for ($i = 0; $i < Elcreator\aVoucher\Admin\Operations::JOURNAL_LIMIT; $i++) {
+        $ledger->record($card['id'], 'redemption', -10, 'test:' . $i, 5000 - 10 * $i);
+    }
+
+    $shown = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0];
+    $ledger->record($card['id'], 'redemption', -10, 'test:last', 5000 - 10 * Elcreator\aVoucher\Admin\Operations::JOURNAL_LIMIT);
+    $more = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0];
+
+    // An opening and 20 redemptions: the opening is shown first, then drops out with the 21st redemption.
+    expect($shown['movements'])->toHaveCount(20)
+        ->and($shown['movements'][0]['kind'])->toBe('redemption')
+        ->and($shown['movements_truncated'])->toBeTrue()
+        ->and($more['movements_truncated'])->toBeTrue()
+        ->and(end($more['movements'])['reference'])->toBe('test:last');
 });
 
 it('loads no MCP class on a site without eMCP', function () {

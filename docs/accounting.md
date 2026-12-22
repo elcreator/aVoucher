@@ -1,13 +1,16 @@
 # Accounting
 
-Selling a gift card creates a liability, not revenue; the revenue arises when the card is spent. Under EU VAT, a
-multi-purpose voucher is taxed at redemption, not at sale. The package does no tax calculation.
+Selling a gift card creates a liability, not revenue; the revenue arises when the card is spent. The package does no
+tax calculation and assumes no treatment: how each card is treated is the owner's (or accountant's) decision, recorded
+in aVoucher, see [Treatments](#treatments). Under EU VAT a multi-purpose voucher is taxed when it is spent and a
+single-purpose voucher when it is sold ([legal basis](legal-basis.md)).
 
-Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibarr and is not built here:
+Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibarr and is not built here (see also
+[What a consumer does with a movement](#what-a-consumer-does-with-a-movement)):
 
 - **Sale of a card.** The order line is a customer advance, not revenue. Book it to a liability account ("gift cards
   outstanding"), without output VAT for a multi-purpose voucher. A single-purpose voucher (place of supply and VAT rate
-  known at sale) is taxed at sale instead; the package does not tell the two apart.
+  known at sale) is taxed at sale instead; the card's approved [treatment](#treatments) tells the two apart.
 - **Payment by card.** The `giftcard-live` ledger row and its Finance capture (method code `giftcard`) are a payment
   of the order, like a card or bank payment, but the counter-account is the liability above, not a bank account. The
   order's revenue and VAT are booked as usual, at redemption.
@@ -35,3 +38,107 @@ never both, or the discount is subtracted twice:
 
 A gift card line is never discounted, so its liability booking is unaffected. The order's `cost` is the discounted
 amount that the payments settle.
+
+## Treatments
+
+A manager records how gift cards are treated, through MCP ([AI agents](mcp.md)): `avoucher.treatment.approve` for a
+rule, `avoucher.giftcard.classify` for one card. aVoucher never picks one itself and keeps no default.
+
+| Treatment | Meaning | The voucher's own tax point |
+| --- | --- | --- |
+| `single_purpose` | Place of supply and tax are known when the card is sold ([LB-VOUCHER-SPV](legal-basis.md#lb-voucher-spv-single-purpose-voucher)) | `issue` |
+| `multi_purpose` | Any other card that pays for goods or services ([LB-VOUCHER-MPV](legal-basis.md#lb-voucher-mpv-multi-purpose-voucher)) | `redemption` |
+| `promotional` | Given away, nothing was paid for it: using it lowers the price | `none` |
+| `customer_credit` | Money owed to the customer, such as a refund kept as credit | `none` |
+| `unknown` | Not decided yet; waits for a manager | unknown |
+
+- **A rule** names the issuing entity (the configured `issuer`), a SKU pattern (`*`, an exact SKU, or a prefix ending in
+  `*`), the treatment, the first day it applies, the reason and who approved it. A new card takes the rule in force on
+  its issue day: the most specific SKU pattern (exact, then prefix, then `*`, so an exception survives a later general
+  rule), then the latest first day, then the latest approval. A rule with
+  treatment `unknown` sends new cards back to review. Rules are never changed or deleted; a later one supersedes.
+- **A card's classification** keeps the treatment, the day it applies from, the entity, the SKU, the source (`rule`,
+  `manager`, or `none` for unknown), the rule and the reason. A later classification is added beside it and applies from
+  its own day. Changing a decided treatment needs `confirm=true`.
+- **Unknown stays unknown.** A card issued without a rule, and every card issued before treatments were recorded, is `unknown`. It is issued,
+  paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards, and
+  `avoucher.treatment.approve` with `apply_to_unknown=true` classifies those of the rule's entity issued from its first
+  day on for which it is the rule in force, as for a card issued now: a more specific rule keeps its cards, even one
+  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`).
+- **No global tax assumption.** The treatments are the EU VAT notions. For a shop outside the EU, or a card the
+  accountant cannot place, leave it `unknown` or use the treatment the accountant names. aVoucher derives no rate, tax
+  code or country from a treatment.
+
+## Liability movements
+
+Every change of what a card owes its holder is one row of `avoucher_liability_movements`, written in the same
+transaction as the change and unique by its reference, so a retried capture, credit or event delivery finds the row
+instead of writing another one. A change rolled back leaves no movement.
+
+| Kind | When | Amount | Reference |
+| --- | --- | --- | --- |
+| `issue` | A paid order issued the card | + face value | `issue:<card id>` |
+| `redemption` | The card paid (part of) an order; `partial` when a balance is left | − amount paid | `redemption:<redemption id>` |
+| `restoration` | A payment went back onto the card (cancelled order, `OrderRefunds`) | + amount credited | `credit:<credit id>` |
+| `refund` | The order that sold the card was refunded and the unused card voided (`GiftCardVoids`) | − what it owed | `refund:<card id>` |
+| `void` | A manager voided the card (`avoucher.giftcard.void`) | − what it owed | `void:<card id>` |
+| `expiry` | The card expired with money on it (`avoucher:giftcards:expiry`), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
+| `opening` | First movement of a card issued before movements were recorded: what it owed then | + balance | `opening:<card id>` |
+| `reinstatement` | An expired card is used again (its expiry was extended by hand): what the expiry released is owed again | + released amount | `reinstatement:<card id>:<last movement>` |
+| `classification` | The card was classified after it had movements; no amount | 0 | `classification:<classification id>` |
+
+- **Identifiers.** A movement names the card by its id (`avoucher_codes.uuid`) and `****-WP4C`, never by its code, and
+  links the redemption, the credit and the order. Many movements of one card, and the cards of one order paid by several
+  cards and another method (split tender), stay apart.
+- **What the card owes** after a movement is `liability_minor`. It equals the card's balance until the card expires or
+  is voided: the expiry releases the liability, but the holder's balance is kept, because whether the card may still be
+  used follows the shop's local rules. Money credited onto an expired card is a new liability that the next expiry run
+  releases again.
+- **Recorded, not recomputed.** Each movement keeps the treatment of the card on its day and the account mapping
+  (`accounting.mappings`) in force when it was written. A later rule, classification or mapping changes later movements
+  only; a movement recorded without a mapping keeps none, and the accountant maps it. A movement recorded as `unknown`
+  was no decision yet: once the card is classified it shows the first classification that covers its day
+  (`classified_later`) and the mapping the `classification` movement kept (`mapping_source: classification`), so its
+  `payload_hash` changes once; a later classification of the card changes later movements only.
+  The `classification` movement comes after the consumer's cursor: on it, read all the card's movements again with
+  `LiabilityLedger::history($cardId, $after, $limit)` (the card id is the movement's `card.id`; oldest first, pass `next`
+  back as `$after` until a page is empty). A consumer books a movement only once its treatment is known.
+- **Expiry** is recorded only by the command. Schedule `php artisan avoucher:giftcards:expiry` once a day when cards
+  expire (`gift_cards.valid_days`).
+
+### What a consumer does with a movement
+
+`Elcreator\aVoucher\Accounting\LiabilityLedger::since($afterSequence, $limit, 'live')` returns live movements in order,
+each with a `sequence` for the consumer's cursor and a `payload_hash`. Test movements are only returned for `test`.
+Call it outside a database transaction. A movement gets its `sequence` when `since()` first sees it committed, so one
+whose transaction commits late still comes after the cursor; until then it shows `sequence: null` elsewhere (a card's
+movements). The `payload_hash` leaves `sequence` out, so numbering does not change it.
+
+| `role` | Meaning |
+| --- | --- |
+| `liability` | Money now owed to the holder: book to the liability account, not to revenue |
+| `payment` | The card paid an order: a payment against the liability, not a discount and not revenue of its own |
+| `discount` | A promotional card was used: a price reduction of the order, not a payment |
+| `release` | The liability ends without a payment (void, refund of the sale, expiry); how it is booked is the accountant's call |
+| `memo` | For the record only: an opening balance, or any movement of a promotional card other than its use |
+| `review` | Unknown treatment: do not book; wait for a manager |
+
+To book revenue and tax once: the order's revenue and tax are booked from the order, never from a movement. For a
+`tax_point` of `issue` (single-purpose) the tax was due when the card was sold, so the part of an order a `payment` of
+that card covers carries no tax again; for `redemption` (multi-purpose) the order's own tax applies. A retried delivery
+finds the same movement (same `reference` and `payload_hash`).
+
+The sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` (the movement's id) in
+its metadata.
+
+Gaps today:
+
+- **Every card payment is an aFina Finance capture** (method code `giftcard`), whatever the treatment: a promotional
+  card's use is a discount in its movement, but a payment in Finance and in what aDolibarr exports from it. The Finance
+  capture carries no treatment. Until aFina and aDolibarr read the treatment, book a promotional card's use from its
+  movement and reverse the payment by hand, or do not sell promotional cards as payment.
+- **aDolibarr** maps gift cards by SKU (`voucher_skus`) and payments by method code; it does not read these movements,
+  so it cannot tell a single-purpose card from a multi-purpose one. The accountant uses `avoucher.giftcards`
+  (movements per card) and books them by hand.
+
+Promo codes are discounts and never write a movement (see below).

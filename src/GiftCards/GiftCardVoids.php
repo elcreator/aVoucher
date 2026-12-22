@@ -2,8 +2,11 @@
 
 namespace Elcreator\aVoucher\GiftCards;
 
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Movement;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeStatus;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Extension point for refunds: voids the unused cards of a refunded order. aFina Finance has no
@@ -12,7 +15,7 @@ use Elcreator\aVoucher\Codes\CodeStatus;
  */
 final class GiftCardVoids
 {
-    public function __construct(private GiftCardRepository $cards, private CodeRepository $codes)
+    public function __construct(private GiftCardRepository $cards, private CodeRepository $codes, private LiabilityLedger $liabilities)
     {
     }
 
@@ -31,7 +34,18 @@ final class GiftCardVoids
                 continue;
             }
 
-            $voided += $this->codes->void((int) $row->id, $actor, $reason) ? 1 : 0;
+            $voided += DB::transaction(function () use ($row, $actor, $reason): bool {
+                $card = DB::table('avoucher_gift_cards')->where('code_id', $row->id)->lockForUpdate()->first();
+
+                if ((int) $card->balance_minor !== (int) $card->amount_minor || !$this->codes->void((int) $row->id, $actor, $reason)) {
+                    return false;
+                }
+
+                // The sale is undone: what the card owed goes back to the buyer with the refund.
+                $this->liabilities->release((int) $row->id, Movement::REFUND, 'refund:' . $row->uuid, (int) $card->balance_minor, $actor);
+
+                return true;
+            }) ? 1 : 0;
         }
 
         return ['voided' => $voided, 'kept' => $kept];

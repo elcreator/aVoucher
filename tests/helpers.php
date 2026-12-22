@@ -52,8 +52,9 @@ function avoucherPath(string $relative = ''): string
  * messages, and the aVoucher provider registered (not booted) on top.
  *
  * @param array<string, mixed> $config overrides of `cms.settings.aVoucher`
+ * @param string $prefix table prefix, as Evolution CMS sites usually have one
  */
-function avoucherBoot(array $config = [], bool $register = true): Container
+function avoucherBoot(array $config = [], bool $register = true, string $prefix = ''): Container
 {
     $container = new AvoucherTestContainer();
     Container::setInstance($container);
@@ -61,7 +62,7 @@ function avoucherBoot(array $config = [], bool $register = true): Container
     Facade::setFacadeApplication($container);
 
     $capsule = new Capsule();
-    $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+    $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => $prefix]);
     $capsule->setEventDispatcher(new Dispatcher(new Container()));
     $capsule->setAsGlobal();
     $capsule->bootEloquent();

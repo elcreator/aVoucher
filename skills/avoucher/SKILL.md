@@ -63,7 +63,14 @@ balance, or to find out a full code: there is no tool for that, by design.
    which card (`****-WP4C`, order) and that the code stops working for good, wait
    for the owner's explicit yes, then call with `confirm=true`. A partly spent card
    is refused: the owner settles it by hand.
-6. **Promotions:** confirm the rule with the owner before `avoucher.promo.create`
+6. **Treatments are the owner's decision.** Never choose single-purpose,
+   multi-purpose, promotional or customer credit yourself. List cards waiting for
+   one with `avoucher.giftcards` `{"review": true}`, ask the owner (or their
+   accountant), then record exactly what they said with
+   `avoucher.treatment.approve` (a rule from a day on) or
+   `avoucher.giftcard.classify` (one card). Changing a decided treatment needs the
+   owner's yes and `confirm=true`.
+7. **Promotions:** confirm the rule with the owner before `avoucher.promo.create`
    (percent or amount with currency, limits, dates). A public code is echoed back;
    single-use codes (`generate`) are written to the file named in the answer.
 
@@ -94,13 +101,16 @@ balance, or to find out a full code: there is no tool for that, by design.
 
 | Tool | Kind | Key arguments |
 |---|---|---|
-| `avoucher.giftcards` | read | `order` or `last4`, `source`, `environment`, `journal` |
+| `avoucher.giftcards` | read | `order`, `last4` or `review`, `source`, `environment`, `journal` |
 | `avoucher.promos` | read | `status`, `page`, `limit` (max 50) |
 | `avoucher.promo.stats` | read | `promotion` |
 | `avoucher.giftcard.resend` | write | `order`*, `source`, `reason`* |
 | `avoucher.promo.create` | write | `name`*, `percent` or `amount` + `currency`, `min_subtotal`, `skus`, `categories`, `max_uses`, `max_uses_per_customer`, `starts`, `ends`, `stackable`, `shipping`, `code`, `generate`, `reason`* |
 | `avoucher.promo.disable` | write | `promotion`*, `reason`* |
 | `avoucher.giftcard.void` | destructive | `card`* (id from `avoucher.giftcards`), `reason`*, `confirm`* |
+| `avoucher.treatments` | read | `entity` |
+| `avoucher.treatment.approve` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `apply_to_unknown`, `reason`* |
+| `avoucher.giftcard.classify` | write | `card`*, `treatment`*, `from`, `confirm` (to change a decided one), `reason`* |
 
 `*` required.
 

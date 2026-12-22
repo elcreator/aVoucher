@@ -5,8 +5,12 @@ namespace Elcreator\aVoucher\GiftCards;
 use Carbon\Carbon;
 use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Commerce\OrderSnapshot;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Movement;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeType;
+use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Privacy\Recipient;
 use Elcreator\aVoucher\Privacy\RecipientData;
 use Elcreator\aVoucher\Privacy\RecipientResolver;
@@ -26,6 +30,8 @@ final class GiftCardIssuer
         private GiftCardSettings $settings,
         private RecipientResolver $recipients,
         private RecipientData $recipientData,
+        private Treatments $treatments,
+        private LiabilityLedger $liabilities,
     ) {
     }
 
@@ -118,6 +124,10 @@ final class GiftCardIssuer
                 if ($recipient !== null) {
                     $this->recipientData->store($code->id, $recipient);
                 }
+
+                $this->treatments->stampIssued($code->id, $this->settings->issuer, [$line->sku, $line->productSku], $now);
+                $this->liabilities->record($code->id, Movement::ISSUE, $line->unitPrice->amount_minor, 'issue:' . $code->uuid, 0,
+                    ['order_source' => $order->source, 'order_local_id' => $order->localId], Journal::SYSTEM, $now);
             });
         } catch (QueryException $e) {
             // A concurrent delivery issued the same unit first; its card stands.
