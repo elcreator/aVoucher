@@ -10,7 +10,8 @@
   void and expiry each record one signed movement of what the card owes, in the transaction of the change and once per
   reference, with the card id and `****-last4`, the classification and the account mapping (`accounting.mappings`) in
   force. `LiabilityLedger::since()` gives them to an accounting consumer with their role (payment, discount, liability,
-  release) and the voucher's tax point, numbered once committed so a consumer's cursor never skips a late commit. Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
+  release) and the voucher's tax point, numbered once committed so a consumer's cursor never skips a late commit.
+  Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
 - Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
   `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
 - Added: the sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` in its metadata.
