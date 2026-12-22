@@ -52,7 +52,8 @@ final class LiabilityLedger
         }
 
         $at ??= Carbon::now();
-        $before = $this->owed($codeId);
+        // A card issued in this transaction has nothing to lock yet; a locking read would only gap-lock other issues.
+        $before = $kind === Movement::ISSUE ? $this->liability($codeId) : $this->owed($codeId);
 
         if ($before === null && $kind !== Movement::ISSUE) {
             $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at);

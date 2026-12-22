@@ -282,6 +282,7 @@ it('reads what a card owes with a locking read when it records a movement under 
     });
 
     try {
+        avoucherIssue('GIFT-100', 5000, '1002');
         avoucherPay($card, 4000);
         $classification = $this->treatments->classify($card, Treatment::MULTI_PURPOSE, '2026-12-22', 'shop', 'Usable for any goods', 'mgr:1');
         app(LiabilityLedger::class)->classified($card, $classification, 'mgr:1');
@@ -290,9 +291,11 @@ it('reads what a card owes with a locking read when it records a movement under 
         $connection->setQueryGrammar($grammar);
     }
 
-    // On repeatable read, a plain read after the card lock still sees the transaction's older snapshot.
-    expect($reads)->toHaveCount(4)
-        ->and(array_filter($reads, static fn (string $sql) => !str_contains($sql, 'for update')))->toBe([])
+    // On repeatable read, a plain read after the card lock still sees the transaction's older snapshot. A new card
+    // has no movement to lock: a locking read there would gap-lock, and two issuing transactions deadlock.
+    expect($reads)->toHaveCount(5)
+        ->and(str_contains($reads[0], 'for update'))->toBeFalse()
+        ->and(array_filter(array_slice($reads, 1), static fn (string $sql) => !str_contains($sql, 'for update')))->toBe([])
         ->and(array_column(avoucherMovements($card), 'liability_minor'))->toBe([10000, 6000, 6000, 0]);
 });
 
