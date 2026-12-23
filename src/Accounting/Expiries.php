@@ -100,26 +100,33 @@ final class Expiries
             'owed_minor' => $owed,
             'currency' => (string) $card->currency,
             'owed' => self::money($owed, (string) $card->currency),
-            'expired_on' => Carbon::parse($code->expires_at)->toDateString(),
+            'expired_on' => self::expiredOn($code),
         ];
     }
 
     /**
-     * Releases one expired card for a person, once. `$confirmedMinor` is the amount that person was shown:
-     * if the card owes another amount by now, nothing is released.
+     * Releases one expired card for a person, once. `$confirmedMinor` and `$confirmedExpiredOn` are what that
+     * person was shown: if the card owes another amount or expired on another day by now, nothing is released.
      *
      * @return object the movement
      * @throws ExpiryRefused
      */
-    public function release(string $cardUuid, int $confirmedMinor, string $actor, ?string $reason = null): object
+    public function release(string $cardUuid, int $confirmedMinor, string $confirmedExpiredOn, string $actor, ?string $reason = null): object
     {
         // Looked up before the transaction: a plain read inside it would fix a snapshot older than the card lock.
         $codeId = $this->codeId($cardUuid);
 
-        return DB::transaction(function () use ($codeId, $confirmedMinor, $actor, $reason): object {
+        return DB::transaction(function () use ($codeId, $confirmedMinor, $confirmedExpiredOn, $actor, $reason): object {
             [$card, $code] = $this->lock($codeId);
             $owed = $this->liabilities->owed($codeId) ?? (int) $card->balance_minor;
             self::check($code, $owed);
+            // The movement is dated at the expiry, so another day can put it in another accounting period.
+            $expiredOn = self::expiredOn($code);
+
+            if ($expiredOn !== $confirmedExpiredOn) {
+                throw new ExpiryRefused(ExpiryRefused::CONFLICT, sprintf('The card %s expired on %s, not the confirmed %s; nothing was released. Confirm the day it expired on now.',
+                    CodeVault::mask((string) $code->code_last4), $expiredOn, $confirmedExpiredOn));
+            }
 
             if ($owed !== $confirmedMinor) {
                 throw new ExpiryRefused(ExpiryRefused::CONFLICT, sprintf('The card %s owes %s, not the confirmed %s; nothing was released. Confirm the amount it owes now.',
@@ -164,6 +171,11 @@ final class Expiries
     private static function expired(object $code, CarbonInterface $now): bool
     {
         return $code->status === CodeStatus::ACTIVE && $code->expires_at !== null && Carbon::parse($code->expires_at)->lessThanOrEqualTo($now);
+    }
+
+    private static function expiredOn(object $code): string
+    {
+        return Carbon::parse($code->expires_at)->toDateString();
     }
 
     private static function check(object $code, int $owed): void

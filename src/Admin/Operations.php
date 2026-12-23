@@ -409,7 +409,7 @@ final class Operations
 
     /**
      * Releases what one expired card still owes. Without `confirm` it refuses with the card, amount and
-     * expiry day to confirm; `amount_minor` is the amount the person agreed to.
+     * expiry day to confirm; `amount_minor` and `expired_on` are the amount and day the person agreed to.
      *
      * @param array<string, mixed> $a
      */
@@ -425,6 +425,7 @@ final class Operations
 
         $reason = $this->text($a, 'reason', 500);
         $amount = $this->text($a, 'amount_minor', 18);
+        $expiredOn = $this->text($a, 'expired_on', 10);
         $expiries = $this->app->make(Expiries::class);
 
         try {
@@ -432,14 +433,18 @@ final class Operations
                 $quote = $expiries->quote($uuid);
 
                 throw new AdminFailure('invalid', "This releases {$quote['owed']} of the card {$quote['code']}, expired on {$quote['expired_on']}, and cannot be undone; the holder's balance stays. "
-                    . "Tell the owner exactly that and call again with confirm=true and amount_minor={$quote['owed_minor']} only after they agreed.", 422, ['release' => $quote]);
+                    . "Tell the owner exactly that and call again with confirm=true, amount_minor={$quote['owed_minor']} and expired_on={$quote['expired_on']} only after they agreed.", 422, ['release' => $quote]);
             }
 
             if (preg_match('/^[1-9]\d*$/D', $amount) !== 1) {
                 throw AdminFailure::invalid('amount_minor', 'amount_minor is the amount the owner agreed to release, in minor units; call without confirm to see it.');
             }
 
-            $movement = $expiries->release($uuid, (int) $amount, $this->access->actorId(), $reason);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $expiredOn) !== 1) {
+                throw AdminFailure::invalid('expired_on', 'expired_on is the expiry day (YYYY-MM-DD) the owner agreed to; call without confirm to see it.');
+            }
+
+            $movement = $expiries->release($uuid, (int) $amount, $expiredOn, $this->access->actorId(), $reason);
         } catch (ExpiryRefused $e) {
             throw $e->kind === ExpiryRefused::NOT_FOUND
                 ? AdminFailure::notFound('No gift card with that id; look it up with avoucher.giftcards.')

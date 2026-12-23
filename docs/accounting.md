@@ -122,8 +122,8 @@ who releases it:
   until eMCP allows those), or on the server
   `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. Both show the card, the amount and the
   expiry day first and release only after a confirmation; the command releases nothing without someone to answer. A
-  reason is optional. A card extended, voided or released meanwhile, or one that owes another amount than the confirmed
-  one, is refused and nothing is written.
+  reason is optional. A card extended, voided or released meanwhile, or one that owes another amount or expired on
+  another day than the confirmed ones, is refused and nothing is written.
 - **What is written.** The same `expiry` movement for both settings, once, dated at the expiry; a person's release has
   that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended
   card that pays again owes the amount again (`reinstatement`).

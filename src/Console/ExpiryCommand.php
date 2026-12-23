@@ -85,7 +85,7 @@ class ExpiryCommand extends Command
                 return self::FAILURE;
             }
 
-            $expiries->release($card, $quote['owed_minor'], $actor, (string) $this->option('reason'));
+            $expiries->release($card, $quote['owed_minor'], $quote['expired_on'], $actor, (string) $this->option('reason'));
         } catch (ExpiryRefused $e) {
             $this->error($e->getMessage());
 

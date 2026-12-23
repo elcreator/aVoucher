@@ -122,7 +122,7 @@ it('releases one card from the command after a confirmation that shows the amoun
 
 it('writes the movement of the automatic release, dated at the expiry, with the person as actor, once', function () {
     $card = avoucherExpired();
-    $movement = app(Expiries::class)->release($card['uuid'], 5000, 'mcp:5');
+    $movement = app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'mcp:5');
     $opening = (int) DB::table('avoucher_liability_movements')->where('kind', 'opening')->value('id');
 
     expect($movement->kind)->toBe('expiry')
@@ -137,7 +137,7 @@ it('writes the movement of the automatic release, dated at the expiry, with the 
         // No reason was given, so none is made up.
         ->and(app(Journal::class)->forCode($card['id'])[1]['data'])->toBe(['amount_minor' => 5000, 'currency' => 'EUR']);
 
-    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, 'mcp:6'))->kind)->toBe(ExpiryRefused::CONFLICT)
+    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'mcp:6'))->kind)->toBe(ExpiryRefused::CONFLICT)
         ->and(DB::table('avoucher_liability_movements')->where('kind', 'expiry')->count())->toBe(1)
         ->and(DB::table('avoucher_journal')->where('action', 'expiry_released')->count())->toBe(1);
 });
@@ -159,7 +159,7 @@ it('keeps releases made before the setting changed and asks for money credited b
     // Owes what came back, not its whole balance.
     expect((int) avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
         ->and($manual->quote($card['uuid']))->toMatchArray(['owed_minor' => 2000, 'owed' => '20.00 EUR', 'expired_on' => '2026-12-01'])
-        ->and((int) $manual->release($card['uuid'], 2000, 'mgr:1')->amount_minor)->toBe(-2000);
+        ->and((int) $manual->release($card['uuid'], 2000, '2026-12-01', 'mgr:1')->amount_minor)->toBe(-2000);
 });
 
 it('releases nothing of a card extended after it was listed', function () {
@@ -167,7 +167,7 @@ it('releases nothing of a card extended after it was listed', function () {
     app(Expiries::class)->quote($card['uuid']);
     avoucherExpiresAt($card['id'], '2027-12-31 00:00:00');
 
-    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, 'mgr:1'))->getMessage())->toContain('has not expired')
+    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'mgr:1'))->getMessage())->toContain('has not expired')
         ->and(avoucherKinds($card['id']))->toBe([]);
 
     // Never released, so it pays as before without a reinstatement.
@@ -180,19 +180,44 @@ it('releases nothing when the card was partly spent meanwhile, until the new amo
     $shown = app(Expiries::class)->quote($card['uuid'])['owed_minor'];
     avoucherExpiresAt($card['id'], '2026-12-22 11:00:00');
     avoucherSpend($card['id'], 1500);
-    Carbon::setTestNow('2026-12-22 12:00:00');
+    avoucherExpiresAt($card['id'], '2026-12-01 09:00:00');
 
-    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], $shown, 'mgr:1'))->getMessage())->toContain('owes 35.00 EUR')->toContain('50.00 EUR')
+    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], $shown, '2026-12-01', 'mgr:1'))->getMessage())->toContain('owes 35.00 EUR')->toContain('50.00 EUR')
         ->and(avoucherKinds($card['id']))->toBe(['opening', 'redemption'])
         ->and(DB::table('avoucher_journal')->where('action', 'expiry_released')->count())->toBe(0)
-        ->and((int) app(Expiries::class)->release($card['uuid'], 3500, 'mgr:1')->amount_minor)->toBe(-3500);
+        ->and((int) app(Expiries::class)->release($card['uuid'], 3500, '2026-12-01', 'mgr:1')->amount_minor)->toBe(-3500);
+});
+
+it('releases nothing when the expiry day changed within the past, until the new day is confirmed', function () {
+    AvoucherTestCore::$manager = 5;
+    AvoucherTestCore::$permissions = [Permissions::VIEW, Permissions::MANAGE];
+    $_SESSION['mgrRole'] = 2;
+    $card = avoucherExpired();
+    $call = static function (array $args) use ($card): array {
+        $response = (new Tools\GiftCardReleaseTool())->handle(new Laravel\Mcp\Request(['card' => $card['uuid']] + $args));
+
+        return $response instanceof Laravel\Mcp\ResponseFactory ? $response->getStructuredContent() : json_decode($response->text, true);
+    };
+    $shown = $call([])['release'];
+    avoucherExpiresAt($card['id'], '2026-11-20 09:00:00');
+    $confirm = ['confirm' => true, 'amount_minor' => $shown['owed_minor']];
+
+    $refused = $call($confirm + ['expired_on' => $shown['expired_on']]);
+    expect($refused['error'] ?? null)->toBe('avoucher.conflict')
+        ->and($refused['message'])->toContain('expired on 2026-11-20')->toContain('2026-12-01')
+        ->and(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'mgr:1'))->kind)->toBe(ExpiryRefused::CONFLICT)
+        ->and(avoucherKinds($card['id']))->toBe([])
+        ->and(DB::table('avoucher_journal')->where('action', 'expiry_released')->count())->toBe(0);
+
+    expect($call($confirm + ['expired_on' => '2026-11-20'])['released_minor'])->toBe(5000)
+        ->and((string) DB::table('avoucher_liability_movements')->where('kind', 'expiry')->value('occurred_at'))->toStartWith('2026-11-20');
 });
 
 it('refuses a void card and an unknown id', function () {
     $card = avoucherExpired();
     DB::table('avoucher_codes')->where('id', $card['id'])->update(['status' => 'void']);
 
-    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, 'mgr:1'))->getMessage())->toContain('is void')
+    expect(avoucherRefusal(fn () => app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'mgr:1'))->getMessage())->toContain('is void')
         ->and(avoucherRefusal(fn () => app(Expiries::class)->quote('0192a4f0-7c1e-7d3a-9b1e-000000000000'))->kind)->toBe(ExpiryRefused::NOT_FOUND);
 });
 
@@ -221,19 +246,21 @@ it('lists and releases through the manager tools with the confirmed amount', fun
     expect($ask['error'])->toBe('invalid')
         ->and($ask['message'])->toContain('50.00 EUR')->toContain('2026-12-01')->toContain('****-')
         ->and($ask['release']['owed_minor'])->toBe(5000)
+        ->and($ask['message'])->toContain('expired_on=2026-12-01')
         ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true])['error'])->toBe('invalid')
-        ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 4999])['error'])->toBe('avoucher.conflict')
+        ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 5000])['error'])->toBe('invalid')
+        ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 4999, 'expired_on' => '2026-12-01'])['error'])->toBe('avoucher.conflict')
         ->and(DB::table('avoucher_liability_movements')->count())->toBe(0);
 
-    $done = $call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 5000, 'reason' => 'Accountant agreed, card ABCD-EFGH-JKLM-NPQR']);
+    $done = $call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 5000, 'expired_on' => '2026-12-01', 'reason' => 'Accountant agreed, card ABCD-EFGH-JKLM-NPQR']);
     expect($done['released_minor'])->toBe(5000)
         ->and($done['card'])->toMatchArray(['liability_minor' => 0, 'balance_minor' => 5000])
         ->and(end($done['card']['journal']))->toMatchArray(['action' => 'expiry_released', 'actor' => 'mcp:5'])
         ->and(end($done['card']['journal'])['data']['reason'])->toContain('Accountant agreed')->not->toContain('ABCD-EFGH')
         ->and(DB::table('avoucher_liability_movements')->where('kind', 'expiry')->value('actor'))->toBe('mcp:5')
-        ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 5000])['error'])->toBe('avoucher.conflict')
+        ->and($call(Tools\GiftCardReleaseTool::class, $card + ['confirm' => true, 'amount_minor' => 5000, 'expired_on' => '2026-12-01'])['error'])->toBe('avoucher.conflict')
         ->and($call(Tools\GiftCardsTool::class, ['expired' => true])['expired_owing'])->toBe(20);
 
     AvoucherTestCore::$permissions = [Permissions::VIEW];
-    expect($call(Tools\GiftCardReleaseTool::class, ['card' => $cards[1]['uuid'], 'confirm' => true, 'amount_minor' => 5000])['error'])->toBe('forbidden');
+    expect($call(Tools\GiftCardReleaseTool::class, ['card' => $cards[1]['uuid'], 'confirm' => true, 'amount_minor' => 5000, 'expired_on' => '2026-12-01'])['error'])->toBe('forbidden');
 });
