@@ -1,8 +1,16 @@
 <?php
 
+use Elcreator\aFina\Capabilities\CapabilityArea;
+use Elcreator\aFina\Capabilities\CapabilityLevel;
+use Elcreator\aFina\Capabilities\CapabilityQuery;
+use Elcreator\aFina\Capabilities\CapabilityRegistry;
+use Elcreator\aFina\Capabilities\KernelCapabilities;
+use Elcreator\aFina\Capabilities\Testing\EvidenceCheck;
+use Elcreator\aFina\Capabilities\TransactionType;
 use Elcreator\aFina\Commerce\OrderProviderInterface;
 use Elcreator\aFina\Delivery\PermanentIntegrationException;
 use Elcreator\aFina\Events\SubscriptionRegistry;
+use Elcreator\aVoucher\Accounting\VoucherCapabilities;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Delivery\EvoMailer;
 use Elcreator\aVoucher\GiftCards\GiftCardSubscriber;
@@ -240,6 +248,59 @@ it('reserves the giftcard internal payment source on the Finance registry, also 
         ->and($late->resolved(Elcreator\aFina\Finance\ProviderRegistry::class))->toBeFalse()
         ->and($late->make(Elcreator\aFina\Finance\ProviderRegistry::class)->internalSources())->toBe(['giftcard']);
 });
+
+/** aFina's capability registry with the kernel's own lines, as aFinaServiceProvider binds it. */
+function avoucherCapabilities(Illuminate\Container\Container $app): CapabilityRegistry
+{
+    $app->singleton(CapabilityRegistry::class, static function () {
+        $registry = new CapabilityRegistry();
+        // An aFina before 0.1.85 registers its lines like any package's.
+        $register = method_exists($registry, 'registerKernel') ? 'registerKernel' : 'register';
+        $registry->$register(KernelCapabilities::PROVIDER, KernelCapabilities::declaration(...));
+
+        return $registry;
+    });
+
+    return $app->make(CapabilityRegistry::class);
+}
+
+/** @return array<string, list<string>> who answers for the site, by area */
+function avoucherSiteAnswers(CapabilityRegistry $registry): array
+{
+    $out = [];
+
+    foreach ($registry->siteOverview() as $answer) {
+        $out[$answer->query->area->value][] = $answer->provider;
+    }
+
+    return $out;
+}
+
+it('answers for vouchers in place of the kernel, with evidence and the manual route for unknown cards', function () {
+    $registry = avoucherCapabilities(avoucherBoot());
+    $answer = $registry->declared('avoucher', new CapabilityQuery(CapabilityArea::VOUCHER, TransactionType::ANY));
+    $kernel = avoucherSiteAnswers(avoucherCapabilities(avoucherBoot(['enabled' => false])));
+
+    expect($answer->level)->toBe(CapabilityLevel::ASSISTED)
+        ->and($answer->manualRoute)->toContain('avoucher.giftcard.classify')
+        ->and($registry->error('avoucher'))->toBeNull()
+        ->and(EvidenceCheck::missing(VoucherCapabilities::declaration(), dirname(__DIR__, 2)))->toBe([])
+        // Only the voucher area changes hands; switched off, the kernel's own line stays.
+        ->and($kernel['voucher'])->toBe(['afina'])
+        ->and(avoucherSiteAnswers($registry))->toBe([...$kernel, 'voucher' => ['avoucher']]);
+})->skip(!method_exists(CapabilityRegistry::class, 'registerPackage'), 'needs aFina 0.1.85');
+
+it('declares its capabilities also on a registry resolved before the provider registers', function () {
+    $app = avoucherBoot([], false);
+    $registry = avoucherCapabilities($app);
+    (new aVoucherServiceProvider($app))->register();
+
+    expect(avoucherSiteAnswers($registry)['voucher'])->toBe(['avoucher']);
+})->skip(!method_exists(CapabilityRegistry::class, 'registerPackage'), 'needs aFina 0.1.85');
+
+it('registers on an aFina that knows no packages without a connection, and declares nothing there', function () {
+    expect(avoucherCapabilities(avoucherBoot())->declaration('avoucher'))->toBeNull();
+})->skip(method_exists(CapabilityRegistry::class, 'registerPackage'), 'needs an aFina before 0.1.85');
 
 it('passes only the source, id, payment status and environment of an order event', function () {
     $app = avoucherBoot();

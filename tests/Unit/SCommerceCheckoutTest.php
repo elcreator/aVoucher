@@ -9,12 +9,16 @@ use Elcreator\aFina\Events\EventPublisher;
 use Elcreator\aFina\Events\IntegrationEvent;
 use Elcreator\aFina\Finance\Data\ExecutionContext;
 use Elcreator\aFina\Finance\Events\PaymentCaptured;
+use Elcreator\aFina\Finance\Internal\CaptureTreatment;
 use Elcreator\aFina\Outbox\EventStore;
 use Elcreator\aFina\SCommerce\OrderIngest;
 use Elcreator\aFina\SCommerce\OrderMapper;
 use Elcreator\aFina\SCommerce\Payments\LedgerSubscriber;
 use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
 use Elcreator\aFina\SCommerce\SCommerceAdapter;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
+use Elcreator\aVoucher\Accounting\Treatment;
+use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
@@ -714,6 +718,63 @@ it('leaves one ledger row per card debit: the K18 ledger consumer finds the row 
         ->and((new PaymentFlow())->summary($order->fresh())->capturedMinor)->toBe(4000)
         ->and($order->fresh()->payment_status)->toBe(3);
 });
+
+/** A card of the issuer `shop` classified as a manager would, or left unknown. */
+function avoucherTreatedCard(int $minor, string $treatment): array
+{
+    $card = avoucherCard($minor);
+
+    if ($treatment !== Treatment::UNKNOWN) {
+        app(Treatments::class)->classify($card['id'], $treatment, '2026-01-01', 'shop', 'Accountant approved', 'mgr:1');
+    }
+
+    return $card;
+}
+
+it('sends the treatment of a card that pays part of an order with its Finance capture', function (string $treatment, string $role) {
+    avoucherRedeemer()->apply(avoucherTreatedCard(1000, $treatment)['code']);
+    $order = avoucherScOrder(4000);
+
+    $result = avoucherMethod()->processPayment(avoucherCheckoutData($order));
+    $payload = avoucherStoredCaptures()[0]->payload;
+    $sent = class_exists(CaptureTreatment::class) ? ['treatment' => ['role' => $role, 'voucher_treatment' => $treatment,
+        'movement_ref' => DB::table('avoucher_liability_movements')->where('kind', 'redemption')->value('uuid')]] : [];
+
+    // Whatever the treatment, the card's money counts as captured money of the order.
+    expect($result['giftcard'])->toMatchArray(['paid' => '10.00', 'outstanding' => '30.00'])
+        ->and($payload)->toMatchArray(['amount_minor' => 1000, 'method_code' => 'giftcard', 'ledger_kind' => 'final'])
+        // An aFina before 0.1.85 gets the capture of before, without the member.
+        ->and(array_intersect_key($payload, ['treatment' => true]))->toEqual($sent)
+        ->and(avoucherLedger($order))->toHaveCount(1);
+})->with([
+    'single-purpose' => [Treatment::SINGLE_PURPOSE, 'payment'],
+    'multi-purpose' => [Treatment::MULTI_PURPOSE, 'payment'],
+    'customer credit' => [Treatment::CUSTOMER_CREDIT, 'payment'],
+    'promotional' => [Treatment::PROMOTIONAL, 'discount'],
+    'unknown' => [Treatment::UNKNOWN, 'review'],
+]);
+
+it('leaves a capture as it was when its card is classified later, and sends the decision with the next one', function () {
+    $card = avoucherTreatedCard(5000, Treatment::UNKNOWN);
+    avoucherRedeemer()->apply($card['code']);
+    avoucherMethod()->processPayment(avoucherCheckoutData(avoucherScOrder(1000)));
+    $before = DB::table('afina_events')->get()->all();
+
+    $classification = app(Treatments::class)->classify($card['id'], Treatment::MULTI_PURPOSE, '2026-01-01', 'shop', 'Accountant approved', 'mgr:1');
+    app(LiabilityLedger::class)->classified($card['id'], $classification, 'mgr:1');
+    $after = DB::table('afina_events')->get()->all();
+
+    avoucherRedeemer()->apply($card['code']);
+    avoucherMethod()->processPayment(avoucherCheckoutData(avoucherScOrder(1000)));
+    [$first, $second] = array_map(static fn ($event) => $event->payload['treatment'], avoucherStoredCaptures());
+    // How a consumer resolves the first capture: the movement it names, read again after the classification.
+    $movement = array_values(array_filter(app(LiabilityLedger::class)->forCard($card['id']), static fn (array $m) => $m['id'] === $first['movement_ref']))[0];
+
+    expect($after)->toEqual($before)
+        ->and($first)->toMatchArray(['role' => 'review', 'voucher_treatment' => 'unknown'])
+        ->and($second)->toMatchArray(['role' => 'payment', 'voucher_treatment' => 'multi_purpose'])
+        ->and($movement)->toMatchArray(['kind' => 'redemption', 'treatment' => 'multi_purpose', 'role' => 'payment', 'classified_later' => true]);
+})->skip(!class_exists(CaptureTreatment::class), 'needs aFina 0.1.85');
 
 it('rolls back the debit, the Finance capture and its event together when the ledger refuses', function () {
     $card = avoucherCard(5000);

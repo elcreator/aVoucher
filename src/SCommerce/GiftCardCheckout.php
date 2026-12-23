@@ -3,9 +3,12 @@
 namespace Elcreator\aVoucher\SCommerce;
 
 use Elcreator\aFina\Events\Money;
+use Elcreator\aFina\Finance\Internal\CaptureTreatment;
 use Elcreator\aFina\Finance\Internal\InternalCapture;
 use Elcreator\aFina\Finance\Internal\InternalPayments;
 use Elcreator\aFina\SCommerce\Payments\SCommerceLedger;
+use Elcreator\aVoucher\Accounting\Movement;
+use Elcreator\aVoucher\Accounting\Treatment;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeVault;
@@ -273,16 +276,19 @@ final class GiftCardCheckout
     private function record(Model $order, Capture $capture, string $environment): void
     {
         $money = new Money($capture->amountMinor, $capture->currency);
-        $fact = $this->payments->capture(new InternalCapture(
-            source: self::NAME,
-            reference: $capture->uuid,
-            money: $money,
-            environment: $environment,
-            ledgerKind: $capture->kind,
-            commerceSource: self::ORDER_SOURCE,
-            orderLocalId: (string) $order->getKey(),
-            methodCode: self::NAME,
-        ));
+        $treatment = self::treatment($capture);
+        $fact = $this->payments->capture(new InternalCapture(...[
+            'source' => self::NAME,
+            'reference' => $capture->uuid,
+            'money' => $money,
+            'environment' => $environment,
+            'ledgerKind' => $capture->kind,
+            'commerceSource' => self::ORDER_SOURCE,
+            'orderLocalId' => (string) $order->getKey(),
+            'methodCode' => self::NAME,
+            // An aFina before 0.1.85 has no such parameter.
+            ...($treatment === null ? [] : ['treatment' => $treatment]),
+        ]));
 
         (new PaymentFlow())->record($order, new LedgerEntry(
             $capture->kind,
@@ -296,6 +302,16 @@ final class GiftCardCheckout
                 'afina_payment_id' => $fact->paymentId, 'afina_fact_id' => $fact->factId, 'method_code' => self::NAME]
                 + ($capture->movementUuid === null ? [] : ['voucher_treatment' => $capture->treatment, 'liability_movement' => $capture->movementUuid]),
         ));
+    }
+
+    /**
+     * The card's treatment as its redemption movement recorded it; a later classification never changes it.
+     * Null without a movement, or with an aFina before 0.1.85.
+     */
+    private static function treatment(Capture $capture): ?CaptureTreatment
+    {
+        return $capture->treatment === null || $capture->movementUuid === null || !class_exists(CaptureTreatment::class) ? null
+            : new CaptureTreatment(Treatment::role($capture->treatment, Movement::REDEMPTION), $capture->treatment, $capture->movementUuid);
     }
 
     /**

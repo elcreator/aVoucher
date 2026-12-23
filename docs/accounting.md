@@ -131,14 +131,44 @@ finds the same movement (same `reference` and `payload_hash`).
 The sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` (the movement's id) in
 its metadata.
 
+### What a card payment tells aFina
+
+With aFina 0.1.85 and later, the Finance capture of a card payment carries the card's treatment, and `PaymentCaptured`
+publishes it as `treatment`. Nothing else of the capture changes, and an older aFina gets the capture as before.
+
+| Member | Value |
+| --- | --- |
+| `role` | `payment` (single-purpose, multi-purpose, customer credit), `discount` (promotional) or `review` (unknown) |
+| `voucher_treatment` | The treatment the redemption movement recorded, see [Treatments](#treatments) |
+| `movement_ref` | The id of that movement (`id` in `LiabilityLedger::since()` and `history()`) |
+
+How a consumer reads it:
+
+- **`payment`** pays the order against the gift card liability, not a bank account. For `single_purpose` the part of the
+  order it covers carries no tax again ([LB-VOUCHER-SPV](legal-basis.md#lb-voucher-spv-single-purpose-voucher)); for
+  `multi_purpose` the order's own tax applies ([LB-VOUCHER-MPV](legal-basis.md#lb-voucher-mpv-multi-purpose-voucher)).
+- **`discount`** lowers the price of the order. Finance and the sCommerce ledger still count it as money captured for the
+  order, so the order shows as paid.
+- **`review`** book nothing yet. aVoucher does not guess a treatment.
+- **A capture never changes.** When a manager classifies the card later, no new `PaymentCaptured` is sent. The
+  `classification` movement tells the consumer: read the card's movements again with `LiabilityLedger::history()` and
+  take the treatment of the movement whose `id` is the capture's `movement_ref`.
+- **No `treatment`** means that the payment was recorded by an older aVoucher or aFina, or without a movement, not that it is a plain payment.
+  Look for its movement by the reference `redemption:<provider_ref>`; a payment from before movements has none.
+- **Refunds onto a card** are not in Finance. Their `restoration` movement carries the treatment.
+
+aVoucher also declares the voucher area in aFina's capability overview (`CapabilityRegistry::siteOverview()`): it
+classifies cards by the rules a person approved, and unknown cards need a manager. Without aVoucher, or with it switched
+off, aFina's own line for vouchers stays.
+
 Gaps today:
 
 - **Every card payment is an aFina Finance capture** (method code `giftcard`), whatever the treatment: a promotional
-  card's use is a discount in its movement, but a payment in Finance and in what aDolibarr exports from it. The Finance
-  capture carries no treatment. Until aFina and aDolibarr read the treatment, book a promotional card's use from its
-  movement and reverse the payment by hand, or do not sell promotional cards as payment.
-- **aDolibarr** maps gift cards by SKU (`voucher_skus`) and payments by method code; it does not read these movements,
-  so it cannot tell a single-purpose card from a multi-purpose one. The accountant uses `avoucher.giftcards`
-  (movements per card) and books them by hand.
+  card's use has the role `discount`, but a connector that does not read the role still exports it as a payment. With
+  such a connector, book a promotional card's use from its movement and reverse the payment by hand, or do not give out
+  promotional cards.
+- **aDolibarr** maps gift cards by SKU (`voucher_skus`) and payments by method code; it reads neither
+  these movements nor the treatment of a capture, so it cannot tell a single-purpose card from a multi-purpose one. The
+  accountant uses `avoucher.giftcards` (movements per card) and books them by hand.
 
 Promo codes are discounts and never write a movement (see below).
