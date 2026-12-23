@@ -75,7 +75,7 @@ balance, or to find out a full code: there is no tool for that, by design.
    money with `avoucher.giftcards` `{"expired": true}`. Call `avoucher.giftcard.release`
    without `confirm` first, tell the owner the card, amount and expiry day it answers,
    and that it cannot be undone. After an explicit yes call it with `confirm=true` and
-   that `amount_minor`. Never release a list in one go on a general yes, and never say
+   that `amount_minor` and `expired_on`. Never release a list in one go on a general yes, and never say
    that the amount is income: that is the accountant's call.
 8. **Promotions:** confirm the rule with the owner before `avoucher.promo.create`
    (percent or amount with currency, limits, dates). A public code is echoed back;
@@ -118,7 +118,7 @@ balance, or to find out a full code: there is no tool for that, by design.
 | `avoucher.treatments` | read | `entity` |
 | `avoucher.treatment.approve` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `apply_to_unknown`, `reason`* |
 | `avoucher.giftcard.classify` | write | `card`*, `treatment`*, `from`, `confirm` (to change a decided one), `reason`* |
-| `avoucher.giftcard.release` | destructive | `card`*, `confirm`, `amount_minor` (with `confirm`), `reason` |
+| `avoucher.giftcard.release` | destructive | `card`*, `confirm`, `amount_minor` and `expired_on` (both with `confirm`), `reason` |
 
 `*` required.
 
@@ -137,6 +137,6 @@ balance, or to find out a full code: there is no tool for that, by design.
 | HTTP `403` `tool_denied` / `scope_denied` | Write or destructive tools off, or the token lacks the scope | Enable in MCP settings; recreate the token |
 | `invalid` on `last4` | More than the last 4 characters were sent | Send only the last 4 |
 | `avoucher.code_taken` | The public code exists already | Choose another code |
-| `avoucher.conflict` | Already disabled, void or released, a checkout holds the card, or an expired card was extended or owes another amount | Re-read and decide again |
+| `avoucher.conflict` | Already disabled, void or released, a checkout holds the card, or an expired card was extended, expired on another day or owes another amount | Re-read and decide again |
 | `refused` on void | The card is partly spent | The owner settles it by hand |
 | `avoucher.resend_failed` | Mail or order source failed | Try later; check the mail settings |
