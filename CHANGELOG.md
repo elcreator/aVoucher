@@ -12,7 +12,6 @@
   force. `LiabilityLedger::since()` gives them to an accounting consumer with their role (payment, discount, liability,
   release) and the voucher's tax point, numbered once committed so a consumer's cursor never skips a late commit.
   `LiabilityLedger::history()` pages through all of one card's movements, for a re-read after its classification.
-  Schedule `php artisan avoucher:giftcards:expiry` once a day if cards expire.
 - Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
   `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
 - Added: the sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` in its metadata.
@@ -20,6 +19,15 @@
   treatment, its role (`payment`, `discount` for a promotional card, `review` while unknown) and the liability movement.
   A later classification does not change captures already made. An older aFina gets the capture as before.
 - Added: aVoucher declares the voucher area in aFina's capability overview (aFina 0.1.85), in place of aFina's own line.
+- Changed: an expired card keeps its liability until a person releases it. The new setting `accounting.expiry_release`
+  (`AVOUCHER_EXPIRY_RELEASE`) is `manual` by default; `automatic` lets the scheduled `avoucher:giftcards:expiry` release
+  every expired card. **Upgrade note: the default changed. If you ran that command from an earlier build and want it to
+  keep releasing, set `automatic`; with `manual` it only lists the cards.** Movements already released stay as they are,
+  and neither setting touches the holder's balance or books income.
+- Added: expired cards that still owe money are listed by `avoucher.giftcards` with `expired=true` and by
+  `avoucher:giftcards:expiry`. A person releases one with the MCP tool `avoucher.giftcard.release` or the command's
+  `--release=<card id> --actor=<who>`, after confirming the amount and the expiry day; the reason is optional. The tool is destructive, like
+  `avoucher.giftcard.void`: it needs eMCP's destructive tools enabled and the `mcp:destructive` scope.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
 
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its

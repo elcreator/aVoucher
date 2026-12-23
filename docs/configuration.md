@@ -120,6 +120,7 @@ See [Accounting](accounting.md). Treatments are approved by a manager (MCP), nev
 | Key | Environment variable | Type, default | Meaning |
 | --- | --- | --- | --- |
 | `accounting.mappings` | none | map, empty | Account and tax code per approved treatment and movement kind (or `*`), from your accountant, for example `'multi_purpose' => ['issue' => ['account' => '2851', 'tax_code' => 'MPV'], '*' => ['account' => '2851']]`. Each movement keeps the mapping in force when it was recorded. Empty: movements carry no mapping. See [Liability movements](accounting.md#liability-movements). |
+| `accounting.expiry_release` | `AVOUCHER_EXPIRY_RELEASE` | string, `manual` | What happens to the money an expired card still owes. `manual`: it stays owed until a person releases the card. `automatic`: the scheduled `avoucher:giftcards:expiry` releases it. Any other value counts as `manual`. The holder's balance stays either way. See [Expired cards](accounting.md#expired-cards). |
 
 ## Other places
 
@@ -128,6 +129,6 @@ See [Accounting](accounting.md). Treatments are approved by a manager (MCP), nev
 | Snippet `[!aVoucherCodes? &for=`account`!]` | `&for` is `thankyou` (default) or `account`. The snippets `[!aVoucherGiftCard!]` and `[!aVoucherPromo!]` take no parameters. |
 | Snippet `[!aVoucherOrderPay? &order=`<identifier>`!]` | Pays a placed order or its rest. `&order` defaults to the request field `order`. See [Paying a placed order](paying-with-gift-cards.md#paying-a-placed-order). |
 | sCommerce payment methods | The method row `giftcard` is created by `php artisan avoucher:giftcards:payment-method`. Switching it off in the sCommerce admin has the same effect as `redeem.enabled = false`. |
-| Scheduler | Run `php artisan avoucher:giftcards:release-holds`, for example every 5 minutes, and `php artisan avoucher:giftcards:expiry` once a day when cards expire. |
+| Scheduler | Run `php artisan avoucher:giftcards:release-holds`, for example every 5 minutes, and, with `accounting.expiry_release` set to `automatic`, `php artisan avoucher:giftcards:expiry` once a day when cards expire. With `manual` that command only lists the cards. |
 | Permissions | None of its own. The console and MCP tools use aFina's `afina_view` and `afina_manage`. |
 | aFina minimisation policy | aVoucher adds an allowlist policy for its consumers unless you configured one for the same consumer id under `cms.settings.aFina.minimisation.recipients`. See [aFina configuration](https://github.com/elcreator/aFina/blob/main/docs/configuration.md). |

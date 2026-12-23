@@ -8,6 +8,7 @@ use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Security\Crypt;
+use Elcreator\aVoucher\Accounting\Expiries;
 use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Accounting\VoucherCapabilities;
@@ -129,6 +130,9 @@ class aVoucherServiceProvider extends ServiceProvider
         $this->app->singleton(Treatments::class);
         $this->app->singleton(LiabilityLedger::class, static fn ($app) => new LiabilityLedger(
             $app->make(Treatments::class), LiabilityLedger::mappingsFromConfig($config($app, 'accounting.mappings', [])),
+        ));
+        $this->app->singleton(Expiries::class, static fn ($app) => new Expiries(
+            $app->make(LiabilityLedger::class), $app->make(Journal::class), Expiries::mode($config($app, 'accounting.expiry_release')),
         ));
         $this->app->singleton(CodeGenerator::class, static fn ($app) => new CodeGenerator((int) $config($app, 'codes.length', 16), (int) $config($app, 'codes.group', 4)));
         $this->app->singleton(CodeVault::class, static fn ($app) => new CodeVault(static fn () => $app->make(Keys::class), $app->make(Crypt::class)));

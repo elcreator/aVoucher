@@ -97,5 +97,8 @@ return [
         // 'multi_purpose' => ['issue' => ['account' => '2851', 'tax_code' => 'MPV'], '*' => ['account' => '2851']].
         // Empty: movements carry no mapping and the accountant maps them.
         'mappings' => [],
+        // What an expired card still owes: 'manual' keeps it owed until a person releases it card by card,
+        // 'automatic' lets the scheduled avoucher:giftcards:expiry release it. The holder's balance stays either way.
+        'expiry_release' => (string) env('AVOUCHER_EXPIRY_RELEASE', 'manual'),
     ],
 ];

@@ -9,6 +9,8 @@ use Elcreator\aFina\Admin\Access;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Admin\WriteGate;
 use Elcreator\aFina\Security\Permissions;
+use Elcreator\aVoucher\Accounting\Expiries;
+use Elcreator\aVoucher\Accounting\ExpiryRefused;
 use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Movement;
 use Elcreator\aVoucher\Accounting\Treatment;
@@ -85,10 +87,11 @@ final class Operations
         $order = $this->text($a, 'order', 64);
         $last4 = $this->text($a, 'last4', 64);
         $review = $this->flag($a, 'review');
+        $expired = $this->flag($a, 'expired');
         $environment = $this->environment($a);
 
-        if ((int) ($order !== '') + (int) ($last4 !== '') + (int) $review !== 1) {
-            throw AdminFailure::invalid('order', 'Give either order (the order id), last4 (the last 4 characters of the card code) or review=true (cards whose treatment is unknown).');
+        if ((int) ($order !== '') + (int) ($last4 !== '') + (int) $review + (int) $expired !== 1) {
+            throw AdminFailure::invalid('order', 'Give one of order (the order id), last4 (the last 4 characters of the card code), review=true (cards whose treatment is unknown) or expired=true (expired cards that still owe money).');
         }
 
         $cards = $this->app->make(GiftCardRepository::class);
@@ -97,6 +100,11 @@ final class Operations
         if ($review) {
             $rows = $cards->unclassified($environment, self::CARD_LIMIT + 1);
             $extra = ['unclassified' => $cards->countUnclassified($environment)];
+        } elseif ($expired) {
+            $page = $this->int($a, 'page', 1, 1, 100000);
+            $rows = $cards->expiredOwing($environment, self::CARD_LIMIT + 1, ($page - 1) * self::CARD_LIMIT);
+            $extra = ['page' => $page, 'expired_owing' => $cards->countExpiredOwing($environment),
+                'expiry_release' => $this->app->make(Expiries::class)->automatic() ? Expiries::AUTOMATIC : Expiries::MANUAL];
         } elseif ($order !== '') {
             $rows = $cards->forOrder($this->orderSource($a), $order, $environment);
         } else {
@@ -399,6 +407,56 @@ final class Operations
         return ['card' => $this->card($card, true)];
     }
 
+    /**
+     * Releases what one expired card still owes. Without `confirm` it refuses with the card, amount and
+     * expiry day to confirm; `amount_minor` and `expired_on` are the amount and day the person agreed to.
+     *
+     * @param array<string, mixed> $a
+     */
+    public function giftcardRelease(array $a): array
+    {
+        $this->writeGate(true);
+        $this->access->require(Permissions::MANAGE);
+        $uuid = strtolower($this->required($a, 'card', 36));
+
+        if (preg_match(self::UUID, $uuid) !== 1) {
+            throw AdminFailure::invalid('card', 'card is the card id (uuid) from avoucher.giftcards.');
+        }
+
+        $reason = $this->text($a, 'reason', 500);
+        $amount = $this->text($a, 'amount_minor', 18);
+        $expiredOn = $this->text($a, 'expired_on', 10);
+        $expiries = $this->app->make(Expiries::class);
+
+        try {
+            if (!$this->flag($a, 'confirm')) {
+                $quote = $expiries->quote($uuid);
+
+                throw new AdminFailure('invalid', "This releases {$quote['owed']} of the card {$quote['code']}, expired on {$quote['expired_on']}, and cannot be undone; the holder's balance stays. "
+                    . "Tell the owner exactly that and call again with confirm=true, amount_minor={$quote['owed_minor']} and expired_on={$quote['expired_on']} only after they agreed.", 422, ['release' => $quote]);
+            }
+
+            if (preg_match('/^[1-9]\d*$/D', $amount) !== 1) {
+                throw AdminFailure::invalid('amount_minor', 'amount_minor is the amount the owner agreed to release, in minor units; call without confirm to see it.');
+            }
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $expiredOn) !== 1) {
+                throw AdminFailure::invalid('expired_on', 'expired_on is the expiry day (YYYY-MM-DD) the owner agreed to; call without confirm to see it.');
+            }
+
+            $movement = $expiries->release($uuid, (int) $amount, $expiredOn, $this->access->actorId(), $reason);
+        } catch (ExpiryRefused $e) {
+            throw $e->kind === ExpiryRefused::NOT_FOUND
+                ? AdminFailure::notFound('No gift card with that id; look it up with avoucher.giftcards.')
+                : new AdminFailure('avoucher.conflict', $e->getMessage(), 409);
+        }
+
+        return [
+            'released_minor' => -(int) $movement->amount_minor,
+            'card' => $this->card($this->app->make(GiftCardRepository::class)->byUuid($uuid), true),
+        ];
+    }
+
     /** @param array<string, mixed> $a */
     public function giftcardVoid(array $a): array
     {
@@ -472,6 +530,12 @@ final class Operations
             'treatment' => $this->app->make(Treatments::class)->latest((int) $row->id, (string) $row->issuer)->toArray(),
             'liability_minor' => $this->app->make(LiabilityLedger::class)->liability((int) $row->id),
         ];
+
+        // Only the list of expired cards knows it; a card without movements owes its balance.
+        if (isset($row->owed_minor)) {
+            $out['owed_minor'] = (int) $row->owed_minor;
+            $out['owed'] = Expiries::money((int) $row->owed_minor, $currency);
+        }
 
         if ($journal) {
             $entries = $this->app->make(Journal::class)->forCode((int) $row->id);
