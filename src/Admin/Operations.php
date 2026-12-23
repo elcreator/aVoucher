@@ -415,7 +415,7 @@ final class Operations
      */
     public function giftcardRelease(array $a): array
     {
-        $this->writeGate();
+        $this->writeGate(true);
         $this->access->require(Permissions::MANAGE);
         $uuid = strtolower($this->required($a, 'card', 36));
 

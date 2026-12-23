@@ -26,7 +26,8 @@
   and neither setting touches the holder's balance or books income.
 - Added: expired cards that still owe money are listed by `avoucher.giftcards` with `expired=true` and by
   `avoucher:giftcards:expiry`. A person releases one with the MCP tool `avoucher.giftcard.release` or the command's
-  `--release=<card id> --actor=<who>`, after confirming the amount; the reason is optional.
+  `--release=<card id> --actor=<who>`, after confirming the amount; the reason is optional. The tool is destructive, like
+  `avoucher.giftcard.void`: it needs eMCP's destructive tools enabled and the `mcp:destructive` scope.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
 
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its

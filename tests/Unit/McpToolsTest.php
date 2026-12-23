@@ -348,6 +348,7 @@ it('refuses writes on an eMCP that cannot gate them, but still reads', function 
     Compat::$missing = ['DestructiveSite'];
 
     expect(avoucherMcpError('giftcardVoid', ['card' => '0192a4f0-7c1e-7d3a-9b1e-000000000000', 'reason' => 'x', 'confirm' => true])->error)->toBe('refused')
+        ->and(avoucherMcpError('giftcardRelease', ['card' => '0192a4f0-7c1e-7d3a-9b1e-000000000000', 'confirm' => true, 'amount_minor' => 5000])->error)->toBe('refused')
         ->and(AvoucherTool::operations()->promos([]))->toHaveKey('promotions');
 });
 
@@ -365,8 +366,11 @@ it('offers eleven avoucher tools to eMCP with the right markers, only when enabl
         ->and((new Tools\PromoCreateTool())->annotations())->toBe(['destructiveHint' => false])
         ->and(is_subclass_of(Tools\GiftCardResendTool::class, WritesSite::class))->toBeTrue()
         ->and(is_subclass_of(Tools\GiftCardVoidTool::class, DestructiveSite::class))->toBeTrue()
+        ->and(is_subclass_of(Tools\GiftCardReleaseTool::class, DestructiveSite::class))->toBeTrue()
+        ->and((new Tools\GiftCardReleaseTool())->annotations())->toBe((new Tools\GiftCardVoidTool())->annotations())
         ->and(is_subclass_of(Tools\PromosTool::class, WritesSite::class))->toBeFalse()
         ->and(Tools\GiftCardVoidTool::reversible())->toBeFalse()
+        ->and(Tools\GiftCardReleaseTool::reversible())->toBeFalse()
         ->and((new Tools\PromosTool())->definitionRevision())->toBe('avoucher-' . aVoucherServiceProvider::VERSION);
 
     $this->app['config']->set('cms.settings.aVoucher.mcp.server', 'shop');

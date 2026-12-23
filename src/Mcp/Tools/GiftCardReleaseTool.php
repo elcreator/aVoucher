@@ -5,18 +5,22 @@ namespace Elcreator\aVoucher\Mcp\Tools;
 use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\Admin\Operations;
 use Elcreator\aVoucher\Mcp\AvoucherTool;
+use EvolutionCMS\eMCP\Contracts\DestructiveSite;
 use EvolutionCMS\eMCP\Contracts\WritesSite;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
-use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('avoucher.giftcard.release')]
-#[Description('Release what one expired gift card still owes (a card listed by avoucher.giftcards with expired=true): records one expiry movement dated at the expiry, which cannot be undone. The holder\'s balance stays and nothing is booked in an accounting service. Call it without confirm first: the refusal says the card, amount and expiry day. Tell the owner exactly that, and only after they agreed call again with confirm=true and that amount_minor.')]
-#[IsDestructive(false)]
-class GiftCardReleaseTool extends AvoucherTool implements WritesSite
+#[Description('DESTRUCTIVE: release what one expired gift card still owes (a card listed by avoucher.giftcards with expired=true): records one expiry movement dated at the expiry, which cannot be undone. The holder\'s balance stays and nothing is booked in an accounting service. Call it without confirm first: the refusal says the card, amount and expiry day. Tell the owner exactly that, and only after they agreed call again with confirm=true and that amount_minor.')]
+class GiftCardReleaseTool extends AvoucherTool implements DestructiveSite, WritesSite
 {
     protected const PERMISSION = Permissions::MANAGE;
+
+    public static function reversible(): bool
+    {
+        return false;
+    }
 
     protected function run(Operations $operations, array $args): array
     {

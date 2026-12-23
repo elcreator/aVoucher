@@ -118,7 +118,8 @@ who releases it:
 - **The list.** `avoucher.giftcards` with `expired=true` ([AI agents](mcp.md)), or `php artisan avoucher:giftcards:expiry`
   with the setting `manual`, lists every expired card that still owes money with its id, `****-last4`, the amount and
   the expiry day. The amount is what the card owes, which can differ from its balance.
-- **Releasing one card.** `avoucher.giftcard.release` (permission `afina_manage`), or on the server
+- **Releasing one card.** `avoucher.giftcard.release` (permission `afina_manage`; a [destructive tool](mcp.md), off
+  until eMCP allows those), or on the server
   `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. Both show the card, the amount and the
   expiry day first and release only after a confirmation; the command releases nothing without someone to answer. A
   reason is optional. A card extended, voided or released meanwhile, or one that owes another amount than the confirmed

@@ -43,8 +43,8 @@ balance, or to find out a full code: there is no tool for that, by design.
   missing, or the manager lacks `afina_view`.
 - aVoucher uses aFina's permissions: reading needs `afina_view` and the
   `mcp:read` / `mcp:call` scopes. Changes need `afina_manage`, eMCP write tools
-  enabled and `mcp:write`; `avoucher.giftcard.void` also destructive tools and
-  `mcp:destructive`.
+  enabled and `mcp:write`; `avoucher.giftcard.void` and
+  `avoucher.giftcard.release` also destructive tools and `mcp:destructive`.
 
 ## Instructions
 
@@ -118,7 +118,7 @@ balance, or to find out a full code: there is no tool for that, by design.
 | `avoucher.treatments` | read | `entity` |
 | `avoucher.treatment.approve` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `apply_to_unknown`, `reason`* |
 | `avoucher.giftcard.classify` | write | `card`*, `treatment`*, `from`, `confirm` (to change a decided one), `reason`* |
-| `avoucher.giftcard.release` | write | `card`*, `confirm`, `amount_minor` (with `confirm`), `reason` |
+| `avoucher.giftcard.release` | destructive | `card`*, `confirm`, `amount_minor` (with `confirm`), `reason` |
 
 `*` required.
 

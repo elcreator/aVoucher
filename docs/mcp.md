@@ -37,10 +37,11 @@ as `[code]`, and journal entries are shown from an allowlist of fields, masked t
 | `avoucher.treatments` | read | `afina_view` | approved treatment rules, newest first (at most 50) |
 | `avoucher.treatment.approve` | write | `afina_manage` | a rule from a day on; `apply_to_unknown` also classifies the unknown cards it is the rule in force for |
 | `avoucher.giftcard.classify` | write | `afina_manage` | one card; changing a decided treatment needs `confirm=true` |
-| `avoucher.giftcard.release` | write | `afina_manage` | what one expired card still owes; without `confirm=true` it answers with the card, amount and expiry day to confirm; `amount_minor` is the confirmed amount, and another amount owed by now is a conflict. See [Expired cards](accounting.md#expired-cards) |
+| `avoucher.giftcard.release` | destructive | `afina_manage` | what one expired card still owes; without `confirm=true` it answers with the card, amount and expiry day to confirm; `amount_minor` is the confirmed amount, and another amount owed by now is a conflict. See [Expired cards](accounting.md#expired-cards) |
 
-Write tools need eMCP's write tools enabled and the `mcp:write` scope; the destructive one also the destructive switch
-and `mcp:destructive`. On an eMCP too old to gate writes they are refused.
+Write tools need eMCP's write tools enabled and the `mcp:write` scope; the destructive ones
+(`avoucher.giftcard.void` and `avoucher.giftcard.release`, neither can be undone) also the destructive switch and
+`mcp:destructive`. On an eMCP too old to gate them they are refused.
 
 `avoucher.giftcard.void` follows the rule of `GiftCardVoids`: only a card whose balance still equals its nominal is
 voided. A partly spent card is refused, so the owner settles it by hand. A card held by a checkout in progress is a
