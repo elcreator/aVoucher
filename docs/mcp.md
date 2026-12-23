@@ -20,14 +20,14 @@ returned. Only a public promo code the owner chose is shown, in full whatever it
 are stored with anything shaped like a code (12 or more code characters, grouped by `-`, `_` or spaces or not) masked
 as `[code]`, and journal entries are shown from an allowlist of fields, masked the same way.
 
-**Audit.** Every change needs a `reason`. It is kept in `avoucher_journal` with the actor `mcp:<user id>`
-(`mcp_resend`, `mcp_promo_create`, `promo_disabled`, `voided`, `treatment_rule`, `classified`). Refusals are eMCP `ToolError` results (`forbidden`,
+**Audit.** Every change needs a `reason`, except `avoucher.giftcard.release`, where it is optional. It is kept in `avoucher_journal` with the actor `mcp:<user id>`
+(`mcp_resend`, `mcp_promo_create`, `promo_disabled`, `voided`, `treatment_rule`, `classified`, `expiry_released`). Refusals are eMCP `ToolError` results (`forbidden`,
 `not_found`, `invalid`, `refused`, `avoucher.conflict`, `avoucher.code_taken`, `avoucher.resend_failed`,
 `avoucher.generate_failed`).
 
 | Tool | Kind | Permission | Notes |
 |---|---|---|---|
-| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4` or `review=true` (cards whose treatment is unknown, with their count; at most 20); nominal, balance, status, treatment, liability, journal and liability movements (the last 20 each; `movements_truncated` when older movements exist, read them with `LiabilityLedger::history()`) |
+| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4`, `review=true` (cards whose treatment is unknown, with their count; at most 20) or `expired=true` (expired cards that still owe money, with `owed_minor`, their count and the setting; 20 per `page`); nominal, balance, status, treatment, liability, journal and liability movements (the last 20 each; `movements_truncated` when older movements exist, read them with `LiabilityLedger::history()`) |
 | `avoucher.promos` | read | `afina_view` | 50 per page; public codes only |
 | `avoucher.promo.stats` | read | `afina_view` | one promotion or all |
 | `avoucher.giftcard.resend` | write | `afina_manage` | the same codes, to the buyer or recipient only |
@@ -37,6 +37,7 @@ as `[code]`, and journal entries are shown from an allowlist of fields, masked t
 | `avoucher.treatments` | read | `afina_view` | approved treatment rules, newest first (at most 50) |
 | `avoucher.treatment.approve` | write | `afina_manage` | a rule from a day on; `apply_to_unknown` also classifies the unknown cards it is the rule in force for |
 | `avoucher.giftcard.classify` | write | `afina_manage` | one card; changing a decided treatment needs `confirm=true` |
+| `avoucher.giftcard.release` | write | `afina_manage` | what one expired card still owes; without `confirm=true` it answers with the card, amount and expiry day to confirm; `amount_minor` is the confirmed amount, and another amount owed by now is a conflict. See [Expired cards](accounting.md#expired-cards) |
 
 Write tools need eMCP's write tools enabled and the `mcp:write` scope; the destructive one also the destructive switch
 and `mcp:destructive`. On an eMCP too old to gate writes they are refused.

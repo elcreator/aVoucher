@@ -3,6 +3,8 @@
 namespace Elcreator\aVoucher\GiftCards;
 
 use Carbon\Carbon;
+use Elcreator\aVoucher\Accounting\Expiries;
+use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\CodeType;
 use Illuminate\Database\Query\Builder;
@@ -16,6 +18,10 @@ final class GiftCardRepository
         'g.amount_minor', 'g.currency', 'g.balance_minor', 'g.order_source', 'g.order_local_id', 'g.line_key', 'g.unit_index',
         'g.customer_id', 'g.mailed_at', 'g.held_minor',
     ];
+
+    public function __construct(private LiabilityLedger $liabilities)
+    {
+    }
 
     /** @return list<object> */
     public function forOrder(string $source, string $localId, ?string $environment = null): array
@@ -45,6 +51,30 @@ final class GiftCardRepository
     public function countUnclassified(?string $environment): int
     {
         return Treatments::unknownQuery($this->query())
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))->count();
+    }
+
+    /**
+     * Expired cards that still owe money, oldest first, each with `owed_minor`: what a release would release.
+     *
+     * @return list<object>
+     */
+    public function expiredOwing(?string $environment, int $limit, int $offset = 0): array
+    {
+        $rows = Expiries::owingQuery($this->query())
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
+            ->offset($offset)->limit($limit)->get()->all();
+
+        foreach ($rows as $row) {
+            $row->owed_minor = $this->liabilities->liability((int) $row->id) ?? (int) $row->balance_minor;
+        }
+
+        return $rows;
+    }
+
+    public function countExpiredOwing(?string $environment): int
+    {
+        return Expiries::owingQuery($this->query())
             ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))->count();
     }
 

@@ -16,7 +16,7 @@ Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibar
   order's revenue and VAT are booked as usual, at redemption.
 - **Refund onto a card.** A `refund` row from `giftcard` moves the amount back to the liability.
 - **Unused balances.** Expired or never-spent balances stay a liability until the shop releases them under its local
-  rules.
+  rules, see [Expired cards](#expired-cards). aVoucher books no income by itself.
 - **Test payments.** `giftcard-test` rows belong to test orders and are never exported.
 
 Since 0.4.0 each gift card payment is an aFina Finance capture with its own `PaymentCaptured` (method code `giftcard`),
@@ -82,7 +82,7 @@ instead of writing another one. A change rolled back leaves no movement.
 | `restoration` | A payment went back onto the card (cancelled order, `OrderRefunds`) | + amount credited | `credit:<credit id>` |
 | `refund` | The order that sold the card was refunded and the unused card voided (`GiftCardVoids`) | − what it owed | `refund:<card id>` |
 | `void` | A manager voided the card (`avoucher.giftcard.void`) | − what it owed | `void:<card id>` |
-| `expiry` | The card expired with money on it (`avoucher:giftcards:expiry`), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
+| `expiry` | What an expired card still owed was released, by a person or automatically ([Expired cards](#expired-cards)), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
 | `opening` | First movement of a card issued before movements were recorded: what it owed then | + balance | `opening:<card id>` |
 | `reinstatement` | An expired card is used again (its expiry was extended by hand): what the expiry released is owed again | + released amount | `reinstatement:<card id>:<last movement>` |
 | `classification` | The card was classified after it had movements; no amount | 0 | `classification:<classification id>` |
@@ -90,10 +90,10 @@ instead of writing another one. A change rolled back leaves no movement.
 - **Identifiers.** A movement names the card by its id (`avoucher_codes.uuid`) and `****-WP4C`, never by its code, and
   links the redemption, the credit and the order. Many movements of one card, and the cards of one order paid by several
   cards and another method (split tender), stay apart.
-- **What the card owes** after a movement is `liability_minor`. It equals the card's balance until the card expires or
-  is voided: the expiry releases the liability, but the holder's balance is kept, because whether the card may still be
-  used follows the shop's local rules. Money credited onto an expired card is a new liability that the next expiry run
-  releases again.
+- **What the card owes** after a movement is `liability_minor`. It equals the card's balance until the card is
+  voided or its expiry is released: the release ends the liability, but the holder's balance is kept, because whether the card may still be
+  used follows the shop's local rules. Money credited onto an expired card is a new liability that waits for the
+  next release.
 - **Recorded, not recomputed.** Each movement keeps the treatment of the card on its day and the account mapping
   (`accounting.mappings`) in force when it was written. A later rule, classification or mapping changes later movements
   only; a movement recorded without a mapping keeps none, and the accountant maps it. A movement recorded as `unknown`
@@ -103,8 +103,34 @@ instead of writing another one. A change rolled back leaves no movement.
   The `classification` movement comes after the consumer's cursor: on it, read all the card's movements again with
   `LiabilityLedger::history($cardId, $after, $limit)` (the card id is the movement's `card.id`; oldest first, pass `next`
   back as `$after` until a page is empty). A consumer books a movement only once its treatment is known.
-- **Expiry** is recorded only by the command. Schedule `php artisan avoucher:giftcards:expiry` once a day when cards
-  expire (`gift_cards.valid_days`).
+- **Expiry** by itself writes no movement: only a release does, see below.
+
+### Expired cards
+
+An expired card keeps its liability until it is released. `accounting.expiry_release` (`AVOUCHER_EXPIRY_RELEASE`) says
+who releases it:
+
+| Setting | What happens |
+| --- | --- |
+| `manual` (default, and any other value) | Nothing is released until a person releases the card |
+| `automatic` | `php artisan avoucher:giftcards:expiry` releases every expired card that still owes money. Schedule it once a day when cards expire (`gift_cards.valid_days`) |
+
+- **The list.** `avoucher.giftcards` with `expired=true` ([AI agents](mcp.md)), or `php artisan avoucher:giftcards:expiry`
+  with the setting `manual`, lists every expired card that still owes money with its id, `****-last4`, the amount and
+  the expiry day. The amount is what the card owes, which can differ from its balance.
+- **Releasing one card.** `avoucher.giftcard.release` (permission `afina_manage`), or on the server
+  `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. Both show the card, the amount and the
+  expiry day first and release only after a confirmation; the command releases nothing without someone to answer. A
+  reason is optional. A card extended, voided or released meanwhile, or one that owes another amount than the confirmed
+  one, is refused and nothing is written.
+- **What is written.** The same `expiry` movement for both settings, once, dated at the expiry; a person's release has
+  that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended
+  card that pays again owes the amount again (`reinstatement`).
+- **What is not touched.** The holder's balance, by either setting. Movements released before the setting changed stay.
+- **What it means.** The movement says that the liability ended, not that there is income. aVoucher books nothing in an
+  accounting service. Whether and when an expired balance becomes income, whether tax is due on it, and whether the
+  holder may still use or reclaim it differ by country (**unverified**: aVoucher has checked no country's rule). Ask your
+  accountant before you release a card or switch to `automatic`.
 
 ### What a consumer does with a movement
 

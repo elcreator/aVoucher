@@ -18,7 +18,8 @@ const AVOUCHER_MPV_MAPPING = ['multi_purpose' => ['issue' => ['account' => '2851
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-22 10:00:00');
-    $this->app = avoucherBoot(['gift_cards.skus' => ['GIFT-100', 'GIFT-SPV', 'GIFT-25'], 'accounting.mappings' => AVOUCHER_MPV_MAPPING]);
+    $this->app = avoucherBoot(['gift_cards.skus' => ['GIFT-100', 'GIFT-SPV', 'GIFT-25'], 'accounting.mappings' => AVOUCHER_MPV_MAPPING,
+        'accounting.expiry_release' => 'automatic']);
     $this->treatments = app(Treatments::class);
     $this->balance = app(GiftCardBalance::class);
 });
@@ -497,7 +498,7 @@ it('records expiries from the console command, older cards included', function (
 });
 
 it('finds expired cards on a database with a table prefix', function () {
-    $this->app = avoucherBoot(['gift_cards.skus' => ['GIFT-100']], true, 'evo_');
+    $this->app = avoucherBoot(['gift_cards.skus' => ['GIFT-100'], 'accounting.expiry_release' => 'automatic'], true, 'evo_');
     $card = avoucherCard(5000, 'live', 'EUR', Carbon::parse('2026-12-01 00:00:00'))['id'];
     $moved = avoucherCard(3000)['id'];
     avoucherPay($moved, 1000);

@@ -111,7 +111,7 @@ final class LiabilityLedger
     }
 
     /** What the card owes, for a writer holding its lock: a locking read, as the transaction's snapshot may predate the lock. */
-    private function owed(int $codeId): ?int
+    public function owed(int $codeId): ?int
     {
         $value = DB::table('avoucher_liability_movements')->where('code_id', $codeId)->orderByDesc('id')->lockForUpdate()->value('liability_minor');
 

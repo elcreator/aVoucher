@@ -76,7 +76,7 @@ afterEach(function () {
 });
 
 const AVOUCHER_MCP_READS = ['giftcards' => ['order' => '900'], 'promos' => [], 'promoStats' => [], 'treatments' => []];
-const AVOUCHER_MCP_WRITES = ['giftcardResend', 'promoCreate', 'promoDisable', 'giftcardVoid', 'treatmentApprove', 'giftcardClassify'];
+const AVOUCHER_MCP_WRITES = ['giftcardResend', 'promoCreate', 'promoDisable', 'giftcardVoid', 'treatmentApprove', 'giftcardClassify', 'giftcardRelease'];
 
 it('refuses every tool without a manager identity, whatever the arguments say', function () {
     avoucherMcpAs(0, [Permissions::VIEW, Permissions::MANAGE]);
@@ -116,7 +116,8 @@ it('reuses aFina\'s permissions: afina_view to read, afina_manage to change anyt
         ->and(Tools\GiftCardVoidTool::permission())->toBe(Permissions::MANAGE)
         ->and(Tools\TreatmentsTool::permission())->toBe(Permissions::VIEW)
         ->and(Tools\TreatmentApproveTool::permission())->toBe(Permissions::MANAGE)
-        ->and(Tools\GiftCardClassifyTool::permission())->toBe(Permissions::MANAGE);
+        ->and(Tools\GiftCardClassifyTool::permission())->toBe(Permissions::MANAGE)
+        ->and(Tools\GiftCardReleaseTool::permission())->toBe(Permissions::MANAGE);
 });
 
 it('looks gift cards up by order or last 4 with balance, status and journal, never the code', function () {
@@ -350,7 +351,7 @@ it('refuses writes on an eMCP that cannot gate them, but still reads', function 
         ->and(AvoucherTool::operations()->promos([]))->toHaveKey('promotions');
 });
 
-it('offers ten avoucher tools to eMCP with the right markers, only when enabled', function () {
+it('offers eleven avoucher tools to eMCP with the right markers, only when enabled', function () {
     $registry = new ToolRegistry();
     $this->app->instance(ToolRegistry::class, $registry);
     (new aVoucherServiceProvider($this->app))->boot();
@@ -358,7 +359,8 @@ it('offers ten avoucher tools to eMCP with the right markers, only when enabled'
 
     expect($registry->rejected)->toBe([])
         ->and($names)->toBe(['avoucher.giftcards', 'avoucher.promos', 'avoucher.promo.stats', 'avoucher.giftcard.resend', 'avoucher.promo.create',
-            'avoucher.promo.disable', 'avoucher.giftcard.void', 'avoucher.treatments', 'avoucher.treatment.approve', 'avoucher.giftcard.classify'])
+            'avoucher.promo.disable', 'avoucher.giftcard.void', 'avoucher.treatments', 'avoucher.treatment.approve', 'avoucher.giftcard.classify',
+            'avoucher.giftcard.release'])
         ->and((new Tools\GiftCardsTool())->annotations())->toBe(['readOnlyHint' => true])
         ->and((new Tools\PromoCreateTool())->annotations())->toBe(['destructiveHint' => false])
         ->and(is_subclass_of(Tools\GiftCardResendTool::class, WritesSite::class))->toBeTrue()
