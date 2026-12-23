@@ -23,7 +23,8 @@ when the voucher itself is taxed.
 - **Version relied on:** text in force on 2026-01-01
 - **Checked:** 2026-12-22
 - **Source:** https://static.slov-lex.sk/static/SK/ZZ/2004/222/20260101.print.html
-- **Where used:** `Accounting\Treatment::SINGLE_PURPOSE` and `Treatment::taxPoint()` (`issue`); [Accounting](accounting.md#treatments).
+- **Where used:** `Accounting\Treatment::SINGLE_PURPOSE` and `Treatment::taxPoint()` (`issue`),
+  `SCommerce\GiftCardCheckout` (`PaymentCaptured.treatment`); [Accounting](accounting.md#treatments).
 
 ## LB-VOUCHER-MPV: multi-purpose voucher
 
@@ -38,7 +39,8 @@ when the voucher itself is taxed.
 - **Version relied on:** text in force on 2026-01-01
 - **Checked:** 2026-12-22
 - **Source:** https://static.slov-lex.sk/static/SK/ZZ/2004/222/20260101.print.html
-- **Where used:** `Accounting\Treatment::MULTI_PURPOSE` and `Treatment::taxPoint()` (`redemption`); [Accounting](accounting.md#treatments).
+- **Where used:** `Accounting\Treatment::MULTI_PURPOSE` and `Treatment::taxPoint()` (`redemption`),
+  `SCommerce\GiftCardCheckout` (`PaymentCaptured.treatment`); [Accounting](accounting.md#treatments).
 
 `promotional`, `customer_credit` and `unknown` follow no law in aVoucher: they name what happened (nothing was paid for
 the card, or it holds money owed to the customer), and their tax follows the order or the correction they belong to.

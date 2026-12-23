@@ -145,16 +145,17 @@ publishes it as `treatment`. Nothing else of the capture changes, and an older a
 How a consumer reads it:
 
 - **`payment`** pays the order against the gift card liability, not a bank account. For `single_purpose` the part of the
-  order it covers carries no tax again.
+  order it covers carries no tax again ([LB-VOUCHER-SPV](legal-basis.md#lb-voucher-spv-single-purpose-voucher)); for
+  `multi_purpose` the order's own tax applies ([LB-VOUCHER-MPV](legal-basis.md#lb-voucher-mpv-multi-purpose-voucher)).
 - **`discount`** lowers the price of the order. Finance and the sCommerce ledger still count it as money captured for the
   order, so the order shows as paid.
 - **`review`** book nothing yet. aVoucher does not guess a treatment.
 - **A capture never changes.** When a manager classifies the card later, no new `PaymentCaptured` is sent. The
   `classification` movement tells the consumer: read the card's movements again with `LiabilityLedger::history()` and
   take the treatment of the movement whose `id` is the capture's `movement_ref`.
-- **No `treatment`** means that the payment was recorded by an older aVoucher or aFina, not that it is a plain payment.
+- **No `treatment`** means that the payment was recorded by an older aVoucher or aFina, or without a movement, not that it is a plain payment.
   Look for its movement by the reference `redemption:<provider_ref>`; a payment from before movements has none.
-- **Refunds onto a card** carry no treatment; they follow the payment they return.
+- **Refunds onto a card** are not in Finance. Their `restoration` movement carries the treatment.
 
 aVoucher also declares the voucher area in aFina's capability overview (`CapabilityRegistry::siteOverview()`): it
 classifies cards by the rules a person approved, and unknown cards need a manager. Without aVoucher, or with it switched
