@@ -128,6 +128,7 @@ aVoucher registers the internal payment source `giftcard` with aFina Finance
 | `method_code` | `giftcard` |
 | `ledger_kind` | the ledger kind below |
 | order | commerce source `scommerce`, the sCommerce order id |
+| `treatment` | how the card is treated in the books, with aFina 0.1.85 and later: see [What a card payment tells aFina](accounting.md#what-a-card-payment-tells-afina) |
 
 This writes a captured Finance payment, its journal row and one canonical `PaymentCaptured`. The event has the gateway
 shape, without a connection or provider account. Consumers such as aDolibarr therefore see a card payment

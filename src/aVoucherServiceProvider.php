@@ -2,12 +2,15 @@
 
 namespace Elcreator\aVoucher;
 
+use Elcreator\aFina\Capabilities\CapabilityArea;
+use Elcreator\aFina\Capabilities\CapabilityRegistry;
 use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\ProviderRegistry;
 use Elcreator\aFina\Security\Crypt;
 use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Treatments;
+use Elcreator\aVoucher\Accounting\VoucherCapabilities;
 use Elcreator\aVoucher\Codes\CodeGenerator;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeVault;
@@ -252,7 +255,7 @@ class aVoucherServiceProvider extends ServiceProvider
         ));
         $this->app->bind(GuestLinkController::class);
 
-        // Switched off: no payment source and no event consumers; the data subject listener lives in boot().
+        // Switched off: no payment source, capabilities or event consumers; the data subject listener lives in boot().
         if (!$this->enabled()) {
             return;
         }
@@ -264,6 +267,19 @@ class aVoucherServiceProvider extends ServiceProvider
             $source($this->app->make(ProviderRegistry::class));
         } else {
             $this->app->afterResolving(ProviderRegistry::class, $source);
+        }
+
+        // An aFina before 0.1.85 has no packages without a connection and keeps its own voucher line.
+        $capabilities = static function (CapabilityRegistry $registry): void {
+            if (method_exists($registry, 'registerPackage')) {
+                $registry->registerPackage(VoucherCapabilities::PROVIDER, [CapabilityArea::VOUCHER], VoucherCapabilities::declaration(...));
+            }
+        };
+
+        if ($this->app->resolved(CapabilityRegistry::class)) {
+            $capabilities($this->app->make(CapabilityRegistry::class));
+        } else {
+            $this->app->afterResolving(CapabilityRegistry::class, $capabilities);
         }
 
         // Consumers go in when the registry appears: before the delivery worker reads the

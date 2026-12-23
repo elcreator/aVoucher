@@ -16,6 +16,10 @@
 - Added: MCP tools `avoucher.treatments`, `avoucher.treatment.approve`, `avoucher.giftcard.classify`, and
   `avoucher.giftcards` with `review=true`; cards show their treatment, liability and movements.
 - Added: the sCommerce ledger row of a card payment carries `voucher_treatment` and `liability_movement` in its metadata.
+- Added: with aFina 0.1.85 the Finance capture of a card payment, and so its `PaymentCaptured`, carries the card's
+  treatment, its role (`payment`, `discount` for a promotional card, `review` while unknown) and the liability movement.
+  A later classification does not change captures already made. An older aFina gets the capture as before.
+- Added: aVoucher declares the voucher area in aFina's capability overview (aFina 0.1.85), in place of aFina's own line.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
 
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its
