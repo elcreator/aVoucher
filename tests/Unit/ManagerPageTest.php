@@ -146,8 +146,11 @@ it('offers no change to a manager who may only view, and refuses one that is pos
 
     expect(avoucherPage(['release' => $card['uuid']]))->toContain('50.00 EUR')->not->toContain('<form')->not->toContain('Release');
 
-    avoucherPagePost('cards/release', $form);
-    expect(avoucherPage())->toContain('you need the permission afina_manage');
+    foreach ([$form, ['confirm' => ''] + $form] as $posted) {
+        avoucherPagePost('cards/release', $posted);
+        expect(avoucherPage())->toContain('you need the permission afina_manage');
+    }
+
     avoucherPagePost('treatments/approve', ['treatment' => 'multi_purpose', 'from' => '2026-12-22', 'sku' => '*', 'entity' => 'shop', 'reason' => 'x']);
 
     expect(DB::table('avoucher_liability_movements')->count())->toBe(0)

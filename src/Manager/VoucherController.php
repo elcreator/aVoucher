@@ -2,8 +2,10 @@
 
 namespace Elcreator\aVoucher\Manager;
 
+use Elcreator\aFina\Admin\Access;
 use Elcreator\aFina\Admin\AdminFailure;
 use Elcreator\aFina\Manager\ModuleController;
+use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\Accounting\Expiries;
 use Elcreator\aVoucher\Admin\Operations;
 use Illuminate\Container\Container;
@@ -61,6 +63,8 @@ final class VoucherController
         $query = ['tab' => VoucherTab::KEY] + ModuleController::filters(VoucherTab::KEY, array_diff_key($back, ['release' => true]));
 
         try {
+            // Before any word about the form's fields.
+            Access::current(Access::MANAGER)->require(Permissions::MANAGE);
             PageNotice::keep(PageNotice::OK, ...$call(VoucherTab::operations(Container::getInstance())));
         } catch (AdminFailure $e) {
             $field = (string) array_key_first((array) ($e->extra['errors'] ?? []));
