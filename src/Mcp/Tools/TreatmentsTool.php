@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('avoucher.treatments')]
-#[Description('Read-only. The approved gift card treatment rules, newest first (at most 50): entity, SKU pattern, treatment (single_purpose, multi_purpose, promotional, customer_credit or unknown), the day it applies from, who approved it and why.')]
+#[Description('Read-only. The approved gift card treatment rules, newest first (50 per page, truncated when there are more): entity, SKU pattern, treatment (single_purpose, multi_purpose, promotional, customer_credit or unknown), the day it applies from, who approved it and why.')]
 #[IsReadOnly]
 class TreatmentsTool extends AvoucherTool
 {
@@ -26,6 +26,7 @@ class TreatmentsTool extends AvoucherTool
     {
         return [
             'entity' => $schema->string()->description('Only the rules of this issuing entity (default: all)'),
+            'page' => $schema->integer()->description('Page (default 1)'),
         ];
     }
 }

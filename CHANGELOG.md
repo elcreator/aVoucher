@@ -28,6 +28,11 @@
   `avoucher:giftcards:expiry`. A person releases one with the MCP tool `avoucher.giftcard.release` or the command's
   `--release=<card id> --actor=<who>`, after confirming the amount and the expiry day; the reason is optional. The tool is destructive, like
   `avoucher.giftcard.void`: it needs eMCP's destructive tools enabled and the `mcp:destructive` scope.
+- Added: a **Gift cards** tab in aFina's manager module, which needs no eMCP. It lists the expired cards that still owe
+  money, releases one of them (`afina_manage`, a reason and a confirmation that names the amount; amount and expiry day are
+  checked again when it is sent), and shows and adds treatment rules.
+- Added: `avoucher.giftcards` with `expired=true` gives `expired_on`, the day a release confirms, in the site's time zone;
+  `avoucher.treatments` takes `page` and says with `truncated` when there are more rules.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
 
 - Fixed: with sCommerce after 1.4.2 a placed order can again be paid by gift card when it was placed with another method, and its

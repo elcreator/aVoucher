@@ -36,7 +36,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * What every aVoucher MCP tool does, as plain methods over aFina's shared admin layer (K23):
  * free of Laravel MCP and eMCP, so permissions, argument checks and the shape of every answer
- * run in the ordinary test suite, and a manager module can call the same methods later.
+ * run in the ordinary test suite, and the manager page (Manager\VoucherTab) calls the same methods.
  *
  * The manager is aFina's Access (`getLoginUserID('mgr')`; its channel names it in the journal,
  * `mcp:<id>`); reading needs `afina_view`, changing `afina_manage`; the channel's WriteGate
@@ -130,9 +130,14 @@ final class Operations
     {
         $this->access->require(Permissions::VIEW);
         $entity = $this->text($a, 'entity', 64);
+        $page = $this->int($a, 'page', 1, 1, 100000);
+        $rows = $this->app->make(Treatments::class)->rules($entity === '' ? null : $entity, self::PAGE_LIMIT + 1, ($page - 1) * self::PAGE_LIMIT);
 
-        return ['rules' => array_map(fn (object $row) => $this->rule($row),
-            $this->app->make(Treatments::class)->rules($entity === '' ? null : $entity, self::PAGE_LIMIT))];
+        return [
+            'rules' => array_map(fn (object $row) => $this->rule($row), array_slice($rows, 0, self::PAGE_LIMIT)),
+            'page' => $page,
+            'truncated' => count($rows) > self::PAGE_LIMIT,
+        ];
     }
 
     /** @param array<string, mixed> $a */
@@ -535,6 +540,7 @@ final class Operations
         if (isset($row->owed_minor)) {
             $out['owed_minor'] = (int) $row->owed_minor;
             $out['owed'] = Expiries::money((int) $row->owed_minor, $currency);
+            $out['expired_on'] = Expiries::expiredOn($row);
         }
 
         if ($journal) {

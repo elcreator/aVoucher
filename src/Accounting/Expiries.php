@@ -173,7 +173,8 @@ final class Expiries
         return $code->status === CodeStatus::ACTIVE && $code->expires_at !== null && Carbon::parse($code->expires_at)->lessThanOrEqualTo($now);
     }
 
-    private static function expiredOn(object $code): string
+    /** The expiry day in the site's time zone, as a release confirms it. */
+    public static function expiredOn(object $code): string
     {
         return Carbon::parse($code->expires_at)->toDateString();
     }

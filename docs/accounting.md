@@ -41,8 +41,8 @@ amount that the payments settle.
 
 ## Treatments
 
-A manager records how gift cards are treated, through MCP ([AI agents](mcp.md)): `avoucher.treatment.approve` for a
-rule, `avoucher.giftcard.classify` for one card. aVoucher never picks one itself and keeps no default.
+A manager records how gift cards are treated: a rule on the [manager page](gift-cards.md#the-manager-page) or through MCP
+([AI agents](mcp.md)) with `avoucher.treatment.approve`, one card with `avoucher.giftcard.classify`. aVoucher never picks one itself and keeps no default.
 
 | Treatment | Meaning | The voucher's own tax point |
 | --- | --- | --- |
@@ -115,14 +115,14 @@ who releases it:
 | `manual` (default, and any other value) | Nothing is released until a person releases the card |
 | `automatic` | `php artisan avoucher:giftcards:expiry` releases every expired card that still owes money. Schedule it once a day when cards expire (`gift_cards.valid_days`) |
 
-- **The list.** `avoucher.giftcards` with `expired=true` ([AI agents](mcp.md)), or `php artisan avoucher:giftcards:expiry`
+- **The list.** The [manager page](gift-cards.md#the-manager-page), `avoucher.giftcards` with `expired=true` ([AI agents](mcp.md)), or `php artisan avoucher:giftcards:expiry`
   with the setting `manual`, lists every expired card that still owes money with its id, `****-last4`, the amount and
   the expiry day. The amount is what the card owes, which can differ from its balance.
-- **Releasing one card.** `avoucher.giftcard.release` (permission `afina_manage`; a [destructive tool](mcp.md), off
-  until eMCP allows those), or on the server
-  `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. Both show the card, the amount and the
-  expiry day first and release only after a confirmation; the command releases nothing without someone to answer. A
-  reason is optional. A card extended, voided or released meanwhile, or one that owes another amount or expired on
+- **Releasing one card.** *Release* on the manager page (permission `afina_manage`), `avoucher.giftcard.release` (the same
+  permission; a [destructive tool](mcp.md), off until eMCP allows those), or on the server
+  `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. All show the card, the amount and the
+  expiry day first and release only after a confirmation; the command releases nothing without someone to answer. The page
+  requires a reason, the tool and the command take one if given. A card extended, voided or released meanwhile, or one that owes another amount or expired on
   another day than the confirmed ones, is refused and nothing is written.
 - **What is written.** The same `expiry` movement for both settings, once, dated at the expiry; a person's release has
   that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended

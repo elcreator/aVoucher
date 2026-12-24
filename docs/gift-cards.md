@@ -135,6 +135,26 @@ With an aFina that has `ElectronicReasons`, aVoucher declares a gift card line a
 
 ## Managers
 
+### The manager page
+
+aVoucher adds the tab **Gift cards** to aFina's module in the manager. It works without eMCP. `afina_view` shows it,
+changes need `afina_manage`.
+
+- **Expired cards that still owe money**, 20 per page: the card (`****-WP4C`), the order that sold it, the expiry day in
+  the site's time zone, what it owes and its treatment.
+- **Release** ends the liability of one card. The form names the card, the amount and the expiry day, says that it cannot
+  be undone, and needs a reason and a tick. The amount and the day are checked again when it is sent: if the card was
+  spent, extended, voided or released meanwhile, nothing is written and the page shows what is true now. There is no
+  release of several cards at once. See [Expired cards](accounting.md#expired-cards).
+- **Treatment of gift cards**: the approved rules, 50 per page, how many cards are not decided yet, and a form to add a
+  rule, with the choice to apply it to cards not decided yet. See [Treatments](accounting.md#treatments). One card is
+  classified with the MCP tool `avoucher.giftcard.classify`.
+
+Every change is recorded with the manager as `manager:<user id>`. The page needs aFina's manager module; the forms use the
+routes of a hidden module `aVoucher`, so a role also needs `exec_module`, as for aFina's module itself.
+
+### Console
+
 ```
 php artisan avoucher:giftcards 1001             list the cards of order 1001 (last 4 characters only)
 php artisan avoucher:giftcards 1001 --resend    email the same codes again; nothing new is issued
