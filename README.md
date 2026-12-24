@@ -18,6 +18,7 @@ A **gift card** is prepaid money (a means of payment and a liability); a **promo
   stacking. The discount is applied before the order is saved and counted once the order is paid.
 - Brute-force limits per session and IP, and one answer for every invalid code.
 - Test payments issue `TEST-` cards, which pay only test orders.
+- A tab in aFina's manager module for [expired cards and treatment rules](docs/gift-cards.md#the-manager-page).
 - Artisan commands (`avoucher:giftcards`, `avoucher:promo:*`) and `avoucher.*` MCP tools for AI agents.
 
 ## Requirements

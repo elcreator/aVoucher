@@ -145,9 +145,19 @@ function avoucherBoot(array $config = [], bool $register = true, string $prefix 
     return $container;
 }
 
-/** The container plus what console commands ask of the application. */
+/** The container plus what console commands and the manager module ask of the application. */
 final class AvoucherTestContainer extends Container
 {
+    /** @var list<array{name: string, file: string, hidden: bool}> */
+    public array $modules = [];
+
+    public function registerRoutingModule($name, $file, $icon = 'fa fa-cube', $hidden = false)
+    {
+        $this->modules[] = ['name' => $name, 'file' => $file, 'hidden' => $hidden];
+
+        return md5($name);
+    }
+
     public function runningUnitTests(): bool
     {
         return true;

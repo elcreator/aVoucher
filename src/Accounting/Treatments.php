@@ -48,10 +48,10 @@ final class Treatments
     }
 
     /** @return list<object> newest first */
-    public function rules(?string $entity = null, int $limit = 50): array
+    public function rules(?string $entity = null, int $limit = 50, int $offset = 0): array
     {
         return DB::table('avoucher_treatment_rules')->when($entity !== null, static fn ($q) => $q->where('entity', $entity))
-            ->orderByDesc('effective_from')->orderByDesc('id')->limit($limit)->get()->all();
+            ->orderByDesc('effective_from')->orderByDesc('id')->offset($offset)->limit($limit)->get()->all();
     }
 
     /**

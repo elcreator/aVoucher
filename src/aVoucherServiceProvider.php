@@ -7,7 +7,10 @@ use Elcreator\aFina\Capabilities\CapabilityRegistry;
 use Elcreator\aFina\Commerce\OrderLine;
 use Elcreator\aFina\Events\SubscriptionRegistry;
 use Elcreator\aFina\Finance\ProviderRegistry;
+use Elcreator\aFina\Manager\PackageTabs;
+use Elcreator\aFina\Manager\Ui;
 use Elcreator\aFina\Security\Crypt;
+use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\Accounting\Expiries;
 use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Treatments;
@@ -38,6 +41,7 @@ use Elcreator\aVoucher\GiftCards\GiftCardSubscriber;
 use Elcreator\aVoucher\GiftCards\GiftCardVoids;
 use Elcreator\aVoucher\Hooks\EdgeBypass;
 use Elcreator\aVoucher\Manager\ManagerActions;
+use Elcreator\aVoucher\Manager\VoucherTab;
 use Elcreator\aVoucher\Orders\OrderSource;
 use Elcreator\aVoucher\Privacy\RecipientData;
 use Elcreator\aVoucher\Privacy\SubjectListener;
@@ -79,7 +83,7 @@ class aVoucherServiceProvider extends ServiceProvider
 {
     /**
      * Manager icon: a Tabler name for 3.6 (check the installed blade-tabler-icons has it: `svg()` throws on one it
-     * lacks) and Font Awesome 5 for 3.5. No menu entry uses it yet.
+     * lacks) and Font Awesome 5 for 3.5. The module is hidden (its page is a tab of aFina's), so no menu shows it yet.
      */
     public const MODULE_ICON = 'tabler-gift-card';
     public const MODULE_ICON_FALLBACK = 'fa fa-gift';
@@ -334,6 +338,7 @@ class aVoucherServiceProvider extends ServiceProvider
             $this->loadRoutesFrom(dirname(__DIR__) . '/routes/web.php');
         }
 
+        $this->registerManagerTab();
         $this->registerSnippets();
         $this->registerSoftListeners();
 
@@ -348,6 +353,28 @@ class aVoucherServiceProvider extends ServiceProvider
         }
 
         $this->registerMcpTools();
+    }
+
+    /** The gift card tab of aFina's manager module, and its forms' routes under a hidden module of aVoucher. */
+    private function registerManagerTab(): void
+    {
+        if (!class_exists(PackageTabs::class) || !$this->app->bound(PackageTabs::class) || !method_exists($this->app, 'registerRoutingModule')) {
+            return;
+        }
+
+        try {
+            $this->app->make(PackageTabs::class)->register(VoucherTab::KEY, VoucherTab::LABEL, Permissions::VIEW,
+                fn (array $filters, Ui $ui): string => (new VoucherTab($this->app))->render($filters, $ui), VoucherTab::FILTERS);
+        } catch (\InvalidArgumentException $e) {
+            if ($this->app->bound(LoggerInterface::class)) {
+                $this->app->make(LoggerInterface::class)->warning('aVoucher: the gift card tab is not registered: ' . $e->getMessage());
+            }
+
+            return;
+        }
+
+        // Refuses outside the backend; wraps the routes in `mgr` (session, CSRF) and the module ACL.
+        $this->app->registerRoutingModule(self::NAME, dirname(__DIR__) . '/routes/manager.php', self::MODULE_ICON_FALLBACK, true);
     }
 
     /** Tells aFina which lines are gift cards sent by e-mail. An aFina without the registry keeps working as before. */
