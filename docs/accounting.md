@@ -65,7 +65,8 @@ person approves it. aVoucher never picks a treatment itself and keeps no default
   paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards. An
   approved proposal, or a rule added with the choice to apply it to cards not decided yet, classifies those of the rule's entity issued from its first
   day on for which it is the rule in force, as for a card issued now: a more specific rule keeps its cards, even one
-  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`).
+  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`). A card issued at the
+  same moment is not missed: issuing waits until the approval is saved, then takes the new rule.
 - **No global tax assumption.** The treatments are the EU VAT notions. For a shop outside the EU, or a card the
   accountant cannot place, leave it `unknown` or use the treatment the accountant names. aVoucher derives no rate, tax
   code or country from a treatment.

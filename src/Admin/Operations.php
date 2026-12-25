@@ -438,6 +438,7 @@ final class Operations
     private function applyRule(string $entity, string $sku, string $treatment, string $from, string $reason, string $actor, bool $apply): array
     {
         $treatments = $this->app->make(Treatments::class);
+        $treatments->lockRules(true);
         $rule = $treatments->approve($entity, $sku, $treatment, $from, $reason, $actor);
         $applied = 0;
 

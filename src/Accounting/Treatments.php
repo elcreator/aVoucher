@@ -23,6 +23,26 @@ final class Treatments
     {
     }
 
+    /**
+     * Orders issuing against rule approval, until the caller's transaction ends: a card either sees the rule or is
+     * committed before the approval looks for cards. Take it before any plain read of the transaction, which would
+     * fix an older snapshot, and before any card lock. Issuing shares it, so issues never wait for each other.
+     */
+    public function lockRules(bool $toApprove): void
+    {
+        $locked = static function () use ($toApprove): bool {
+            $query = DB::table('avoucher_treatment_lock')->where('id', 1);
+
+            return ($toApprove ? $query->lockForUpdate() : $query->sharedLock())->first() !== null;
+        };
+
+        if (!$locked()) {
+            // The migration adds the row; without it there would be nothing to lock.
+            DB::table('avoucher_treatment_lock')->insertOrIgnore(['id' => 1]);
+            $locked();
+        }
+    }
+
     /** A rule for cards of `entity` whose SKU matches `sku` (`*`, exact, or a prefix ending in `*`). */
     public function approve(string $entity, string $sku, string $treatment, string $effectiveFrom, string $reason, string $actor): object
     {
@@ -129,7 +149,7 @@ final class Treatments
         return $best;
     }
 
-    /** Classifies a new card by the rule in force, or as unknown for a manager to review. */
+    /** Classifies a new card by the rule in force, or as unknown for a manager to review; under {@see lockRules()}. */
     public function stampIssued(int $codeId, string $entity, array $skus, CarbonInterface $issuedAt): Classification
     {
         $day = $issuedAt->toDateString();

@@ -300,6 +300,50 @@ it('reads what a card owes with a locking read when it records a movement under 
         ->and(array_column(avoucherMovements($card), 'liability_minor'))->toBe([10000, 6000, 6000, 0]);
 });
 
+it('takes the rule lock first in the transaction that issues a card, shared, and exclusively to approve', function (bool $seeded) {
+    if (!$seeded) {
+        DB::table('avoucher_treatment_lock')->delete();
+    }
+
+    $connection = DB::connection();
+    $grammar = $connection->getQueryGrammar();
+    // SQLite has no row locks: mark them, to see which reads lock on MySQL or PostgreSQL. The race itself needs one of those.
+    $connection->setQueryGrammar(new class ($connection) extends Illuminate\Database\Query\Grammars\SQLiteGrammar {
+        protected function compileLock(Illuminate\Database\Query\Builder $query, $value)
+        {
+            return $value === true ? '/* for update */' : '/* shared */';
+        }
+    });
+    $inside = [];
+    DB::listen(static function ($query) use (&$inside): void {
+        if ($query->connection->transactionLevel() > 0) {
+            $inside[] = [$query->sql, $query->connection->transactionLevel()];
+        }
+    });
+
+    try {
+        avoucherIssue('GIFT-100', 10000);
+        $issuing = array_values(array_filter($inside, static fn (array $q): bool => str_contains($q[0], 'avoucher_')));
+        $inside = [];
+        DB::transaction(fn () => $this->treatments->lockRules(true));
+    } finally {
+        $connection->setQueryGrammar($grammar);
+    }
+
+    $issue = array_column($issuing, 0);
+    $start = array_key_first(array_filter($issue, static fn (string $sql): bool => str_contains($sql, 'avoucher_treatment_lock')));
+    $created = array_key_first(array_filter($issue, static fn (string $sql): bool => str_starts_with($sql, 'insert into "avoucher_codes"')));
+    $rules = array_key_first(array_filter($issue, static fn (string $sql): bool => str_contains($sql, 'from "avoucher_treatment_rules"')));
+
+    expect($start)->toBe(0)
+        ->and($issuing[0][1])->toBe(1)
+        ->and($issue[0])->toContain('/* shared */')
+        ->and($created)->toBeGreaterThan(0)
+        ->and($rules)->toBeGreaterThan(0)
+        ->and($inside[0][0])->toContain('/* for update */')
+        ->and(DB::table('avoucher_treatment_lock')->count())->toBe(1);
+})->with(['with the seeded row' => true, 'without it' => false]);
+
 it('lets an SKU exception survive a later general rule', function () {
     avoucherApprove('GIFT-SPV', Treatment::SINGLE_PURPOSE, '2026-01-01');
     avoucherApprove('*', Treatment::MULTI_PURPOSE, '2026-06-01');

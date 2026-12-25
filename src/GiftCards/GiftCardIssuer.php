@@ -94,6 +94,7 @@ final class GiftCardIssuer
 
         try {
             DB::transaction(function () use ($order, $line, $lineKey, $unit, $environment, $eventId, $recipient): void {
+                $this->treatments->lockRules(false);
                 $now = Carbon::now();
                 $code = $this->codes->create(
                     CodeType::GIFT_CARD,

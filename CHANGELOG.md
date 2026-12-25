@@ -40,6 +40,8 @@
   classify now; a person approves (nothing is changed if that number is another one by then) or declines.
   `avoucher.treatments` with `proposals=true` shows agents what became of them. A declined or approved rule cannot be
   proposed again unchanged, and calls made at the same time store one proposal. Run the migrations.
+- Fixed: a gift card issued while a treatment rule is being approved either takes the rule or is among the cards the approval
+  counts and classifies; it could stay `unknown` before. Issuing waits for a running approval. Run the migrations.
 - Added: `avoucher.giftcards` with `expired=true` gives `expired_on`, the day a release confirms, in the site's time zone;
   `avoucher.treatments` takes `page` and says with `truncated` when there are more rules.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.

@@ -581,6 +581,36 @@ it('approves nothing when another number of cards would be classified than the p
         ->and($treatments->latest($second['id'])->treatment)->toBe('promotional');
 });
 
+it('counts and classifies a card issued while the approval waited for the issuing lock', function (bool $proposed) {
+    avoucherCard(5000);
+    $terms = ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(), 'reason' => 'Usable for any goods'];
+    $id = $proposed ? avoucherMcpCall(Tools\TreatmentProposeTool::class, $terms)['data']['proposal']['id'] : null;
+    $late = null;
+    $queries = [];
+
+    // SQLite has no row locks: the late card commits as the approval gets the lock it waited for.
+    DB::listen(static function ($query) use (&$late, &$queries): void {
+        $queries[] = $query->sql;
+
+        if ($late === null && str_contains($query->sql, 'avoucher_treatment_lock')) {
+            $late = [];
+            $late = avoucherCard(2500);
+        }
+    });
+
+    $approved = $proposed
+        ? avoucherPersonCall('treatmentProposalApprove', ['proposal' => $id, 'cards' => 2, 'reason' => 'Accountant agreed', 'confirm' => true])
+        : avoucherPersonCall('treatmentApprove', $terms + ['apply_to_unknown' => true]);
+    $first = static fn (string $part): int => array_key_first(array_filter($queries, static fn (string $sql): bool => str_contains($sql, $part))) ?? -1;
+    $lock = $first('avoucher_treatment_lock');
+
+    expect($approved['data']['classified'])->toBe(2)
+        ->and(app(Treatments::class)->latest($late['id'])->treatment)->toBe('multi_purpose')
+        ->and($lock)->toBeGreaterThanOrEqual(0)
+        ->and($first('insert into "avoucher_treatment_rules"'))->toBeGreaterThan($lock)
+        ->and($first('not exists'))->toBeGreaterThan($lock);
+})->with(['a proposal' => true, 'a rule added by hand' => false]);
+
 it('leaves a card another manager classified after the unknown-card query alone when applying a rule', function () {
     $raced = avoucherCard(5000);
     $other = avoucherCard(2500);
