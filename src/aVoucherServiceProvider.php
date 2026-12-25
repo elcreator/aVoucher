@@ -90,7 +90,7 @@ class aVoucherServiceProvider extends ServiceProvider
 
     /** Translation and view namespace, and the config key under `cms.settings`. */
     public const NAME = 'aVoucher';
-    public const VERSION = '0.5.0';
+    public const VERSION = '0.6.0';
 
     /** String events aVoucher answers; it fires `aVoucher.CodeRejected` (Hooks\CodeRejected). */
     public const COLLECT_BYPASS = 'aCloudflare.CollectBypass';
