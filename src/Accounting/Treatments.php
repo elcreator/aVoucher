@@ -63,17 +63,63 @@ final class Treatments
      */
     public function rule(string $entity, array $skus, string $day): ?object
     {
+        return self::winner(DB::table('avoucher_treatment_rules')->where('entity', $entity)->get()->all(), $skus, self::day($day));
+    }
+
+    /**
+     * The cards of unknown treatment a rule decides, oldest first: issued from its first day on, and only where it
+     * wins on the issue day, as for a new card. An SKU exception in force (even one that leaves the card unknown)
+     * stays, and a card issued before SKUs were recorded matches only `*`.
+     *
+     * @param object $rule a row of avoucher_treatment_rules, or one not saved yet (without id: later than every saved one)
+     * @return list<object{id: int, issued: string}>
+     */
+    public function undecided(object $rule): array
+    {
+        if ($rule->treatment === Treatment::UNKNOWN) {
+            return [];
+        }
+
+        $id = (int) ($rule->id ?? PHP_INT_MAX);
+        $rules = DB::table('avoucher_treatment_rules')->where('entity', $rule->entity)->where('id', '!=', $id)->get()->all();
+        $rules[] = (object) (['id' => $id] + (array) $rule);
+        $cards = self::unknownQuery(DB::table('avoucher_codes as c'))->where('c.type', 'gift_card')->where('c.issuer', $rule->entity)
+            ->where('c.created_at', '>=', substr((string) $rule->effective_from, 0, 10))->orderBy('c.id')->get(['c.id', 'c.created_at']);
+        $out = [];
+
+        foreach ($cards->chunk(500) as $chunk) {
+            $skus = $this->skusOf($chunk->pluck('id')->all());
+
+            foreach ($chunk as $card) {
+                $issued = Carbon::parse($card->created_at)->toDateString();
+
+                if ((int) self::winner($rules, $skus[(int) $card->id] ?? [], $issued)?->id === $id) {
+                    $out[] = (object) ['id' => (int) $card->id, 'issued' => $issued];
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<object> $rules of one entity
+     * @param list<string> $skus
+     */
+    private static function winner(array $rules, array $skus, string $day): ?object
+    {
         $best = null;
         $bestKey = null;
 
-        foreach (DB::table('avoucher_treatment_rules')->where('entity', $entity)->where('effective_from', '<=', self::day($day))->get() as $rule) {
-            $specificity = self::specificity((string) $rule->sku, $skus);
+        foreach ($rules as $rule) {
+            $from = substr((string) $rule->effective_from, 0, 10);
+            $specificity = $from <= $day ? self::specificity((string) $rule->sku, $skus) : null;
 
             if ($specificity === null) {
                 continue;
             }
 
-            $key = [$specificity, substr((string) $rule->effective_from, 0, 10), (int) $rule->id];
+            $key = [$specificity, $from, (int) $rule->id];
 
             if ($bestKey === null || $key > $bestKey) {
                 [$best, $bestKey] = [$rule, $key];
@@ -141,10 +187,23 @@ final class Treatments
     /** @return list<string> the SKUs of the line the card was issued for, all of which rules were matched against */
     public function skus(int $codeId): array
     {
-        $row = DB::table('avoucher_card_treatments')->where('code_id', $codeId)->whereNotNull('sku')->orderBy('id')->first(['sku', 'skus']);
-        $skus = $row?->skus === null ? null : json_decode((string) $row->skus, true);
+        return $this->skusOf([$codeId])[$codeId] ?? [];
+    }
 
-        return is_array($skus) ? array_values(array_map('strval', $skus)) : ($row === null ? [] : [(string) $row->sku]);
+    /**
+     * @param list<int> $codeIds
+     * @return array<int, list<string>> by card; a card without a recorded SKU is left out
+     */
+    private function skusOf(array $codeIds): array
+    {
+        $out = [];
+
+        foreach (DB::table('avoucher_card_treatments')->whereIn('code_id', $codeIds)->whereNotNull('sku')->orderBy('id')->get(['code_id', 'sku', 'skus']) as $row) {
+            $skus = $row->skus === null ? null : json_decode((string) $row->skus, true);
+            $out[(int) $row->code_id] ??= is_array($skus) ? array_values(array_map('strval', $skus)) : [(string) $row->sku];
+        }
+
+        return $out;
     }
 
     /** @return list<array<string, string|null>> oldest first */

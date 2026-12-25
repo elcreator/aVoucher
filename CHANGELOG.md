@@ -31,6 +31,13 @@
 - Added: a **Gift cards** tab in aFina's manager module, which needs no eMCP. It lists the expired cards that still owe
   money, releases one of them (`afina_manage`, a reason and a confirmation that names the amount; amount and expiry day are
   checked again when it is sent), and shows and adds treatment rules.
+- Changed: only a person decides how gift cards are treated. `avoucher.treatment.approve` and `avoucher.giftcard.classify`
+  now always refuse an AI agent (`refused`, 403) and name the manager page. Treatments already recorded stay.
+- Added: the MCP tool `avoucher.treatment.propose` stores a rule for a person to decide; it classifies no card and moves no
+  liability. The **Gift cards** tab lists the open proposals with who proposed them, why and how many cards not decided yet each would
+  classify now; a person approves (nothing is changed if that number is another one by then) or declines.
+  `avoucher.treatments` with `proposals=true` shows agents what became of them. A declined or approved rule cannot be
+  proposed again unchanged. Run the migrations.
 - Added: `avoucher.giftcards` with `expired=true` gives `expired_on`, the day a release confirms, in the site's time zone;
   `avoucher.treatments` takes `page` and says with `truncated` when there are more rules.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.

@@ -115,7 +115,7 @@ See [AI agents (MCP)](mcp.md).
 
 ## Accounting
 
-See [Accounting](accounting.md). Treatments are approved by a manager (on the manager page or through MCP), never in the config.
+See [Accounting](accounting.md). Treatments are approved by a manager (on the manager page; an AI agent may only propose), never in the config.
 
 | Key | Environment variable | Type, default | Meaning |
 | --- | --- | --- | --- |

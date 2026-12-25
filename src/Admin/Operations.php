@@ -13,6 +13,7 @@ use Elcreator\aVoucher\Accounting\Expiries;
 use Elcreator\aVoucher\Accounting\ExpiryRefused;
 use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Movement;
+use Elcreator\aVoucher\Accounting\Proposals;
 use Elcreator\aVoucher\Accounting\Treatment;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
@@ -49,6 +50,8 @@ final class Operations
     public const PAGE_LIMIT = 50;
     public const CARD_LIMIT = 20;
     public const JOURNAL_LIMIT = 20;
+    /** Few per page: each open one counts the cards it would classify. */
+    public const PROPOSAL_LIMIT = 10;
 
     /** Where generated promo codes are written, under the site's storage directory. */
     public const EXPORT_DIR = 'avoucher/promo-codes';
@@ -59,6 +62,9 @@ final class Operations
 
     /** Journal keys that hold ids aVoucher wrote (UUIDs): shown as they are, any other value is redacted. */
     private const JOURNAL_ID_KEYS = ['redemption', 'credit', 'batch', 'classification', 'rule'];
+
+    /** Where a person decides, as the refusals name it. */
+    private const PAGE = 'aFina module, tab Gift cards';
 
     private const UUID = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D';
 
@@ -128,6 +134,10 @@ final class Operations
     /** @param array<string, mixed> $a */
     public function treatments(array $a): array
     {
+        if ($this->flag($a, 'proposals')) {
+            return $this->treatmentProposals($a);
+        }
+
         $this->access->require(Permissions::VIEW);
         $entity = $this->text($a, 'entity', 64);
         $page = $this->int($a, 'page', 1, 1, 100000);
@@ -137,6 +147,28 @@ final class Operations
             'rules' => array_map(fn (object $row) => $this->rule($row), array_slice($rows, 0, self::PAGE_LIMIT)),
             'page' => $page,
             'truncated' => count($rows) > self::PAGE_LIMIT,
+        ];
+    }
+
+    /**
+     * Proposed rules: with `open` those that wait for a person, oldest first; else all, newest first.
+     *
+     * @param array<string, mixed> $a
+     */
+    public function treatmentProposals(array $a): array
+    {
+        $this->access->require(Permissions::VIEW);
+        $entity = $this->text($a, 'entity', 64);
+        $entity = $entity === '' ? null : $entity;
+        $page = $this->int($a, 'page', 1, 1, 100000);
+        $proposals = $this->app->make(Proposals::class);
+        $rows = $proposals->list($this->flag($a, 'open'), $entity, self::PROPOSAL_LIMIT + 1, ($page - 1) * self::PROPOSAL_LIMIT);
+
+        return [
+            'proposals' => array_map(fn (object $row) => $this->proposal($row), array_slice($rows, 0, self::PROPOSAL_LIMIT)),
+            'open' => $proposals->countOpen($entity),
+            'page' => $page,
+            'truncated' => count($rows) > self::PROPOSAL_LIMIT,
         ];
     }
 
@@ -308,7 +340,80 @@ final class Operations
     }
 
     /**
-     * Approves how the cards of an entity whose SKU matches are treated from a day on. It classifies
+     * Stores a rule for a person to approve or decline. It classifies no card and moves no liability.
+     *
+     * @param array<string, mixed> $a
+     */
+    public function treatmentPropose(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        [$entity, $sku, $treatment, $from] = $this->ruleTerms($a);
+        $reason = $this->reason($a);
+        $proposals = $this->app->make(Proposals::class);
+        $row = $proposals->latest($entity, $sku, $treatment, $from);
+
+        // A person's decision stands: the same rule is not put to them again.
+        if ($row !== null && $row->status !== Proposals::OPEN) {
+            throw new AdminFailure('avoucher.proposal_decided', "A person {$row->status} exactly this rule already. Do not propose it again; a person can still add it in the manager, " . self::PAGE . '.', 409,
+                ['proposal' => $this->proposal($row)]);
+        }
+
+        $created = $row === null;
+        $row ??= $proposals->open($entity, $sku, $treatment, $from, $reason, $this->access->actorId());
+
+        return ['proposal' => $this->proposal($row), 'created' => $created, 'next' => 'Nothing is classified yet: a person approves or declines it in the manager, ' . self::PAGE . '.'];
+    }
+
+    /**
+     * Approves a proposal: its rule, applied to the unknown cards too. `cards` is the number of them the person
+     * saw; with another number by now nothing is changed.
+     *
+     * @param array<string, mixed> $a
+     */
+    public function treatmentProposalApprove(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $this->personOnly('Only a person approves a proposed treatment, in the manager: ' . self::PAGE . '.');
+        $cards = $this->text($a, 'cards', 18);
+
+        if (preg_match('/^\d+$/D', $cards) !== 1) {
+            throw AdminFailure::invalid('cards', 'cards is the number of cards the person saw.');
+        }
+
+        $reason = $this->reason($a);
+        $this->confirmed($a);
+        $actor = $this->access->actorId();
+
+        return DB::transaction(function () use ($a, $cards, $reason, $actor): array {
+            $row = $this->openProposal($a);
+            [$rule, $applied] = $this->applyRule((string) $row->entity, (string) $row->sku, (string) $row->treatment, substr((string) $row->effective_from, 0, 10), $reason, $actor, true);
+
+            if ($applied !== (int) $cards) {
+                throw new AdminFailure('avoucher.proposal_changed', "The rule would classify {$applied} cards now, not the {$cards} shown. Nothing was changed.", 409, ['cards' => $applied]);
+            }
+
+            $row = $this->app->make(Proposals::class)->decide($row, Proposals::APPROVED, $actor, $reason, (string) $rule->uuid);
+
+            return ['proposal' => $this->proposal($row), 'rule' => $this->rule($rule), 'classified' => $applied];
+        });
+    }
+
+    /** @param array<string, mixed> $a */
+    public function treatmentProposalDecline(array $a): array
+    {
+        $this->writeGate();
+        $this->access->require(Permissions::MANAGE);
+        $this->personOnly('Only a person declines a proposed treatment, in the manager: ' . self::PAGE . '.');
+        $reason = $this->text($a, 'reason', 500) === '' ? null : $this->reason($a);
+
+        return DB::transaction(fn (): array => ['proposal' => $this->proposal($this->app->make(Proposals::class)
+            ->decide($this->openProposal($a), Proposals::DECLINED, $this->access->actorId(), $reason))]);
+    }
+
+    /**
+     * Approves how the cards of an entity whose SKU matches are treated from a day on; a person only. It classifies
      * cards issued afterwards; with `apply_to_unknown` also the unknown cards issued from that day on
      * that this rule wins for (a more specific rule in force keeps its cards).
      *
@@ -318,57 +423,46 @@ final class Operations
     {
         $this->writeGate();
         $this->access->require(Permissions::MANAGE);
-        $treatment = $this->treatment($a, Treatment::ALL);
-        $from = $this->day($a, 'from');
-
-        if ($from === null) {
-            throw AdminFailure::invalid('from', 'from is required: the first day (YYYY-MM-DD) the treatment applies.');
-        }
-
-        $entity = $this->text($a, 'entity', 64);
-        $entity = $entity !== '' ? $entity : $this->app->make(GiftCardSettings::class)->issuer;
-        $sku = $this->text($a, 'sku', 191);
+        $this->personOnly('Only a person approves how cards are treated: packages book by it and it cannot be undone. Propose the rule with avoucher.treatment.propose; a person approves it in the manager, ' . self::PAGE . '.');
+        [$entity, $sku, $treatment, $from] = $this->ruleTerms($a);
         $reason = $this->reason($a);
         $actor = $this->access->actorId();
-        $treatments = $this->app->make(Treatments::class);
+        $apply = $this->flag($a, 'apply_to_unknown');
 
-        [$rule, $applied] = DB::transaction(function () use ($treatments, $entity, $sku, $treatment, $from, $reason, $actor, $a): array {
-            $rule = $treatments->approve($entity, $sku, $treatment, $from, $reason, $actor);
-            $applied = 0;
-
-            if ($treatment !== Treatment::UNKNOWN && $this->flag($a, 'apply_to_unknown')) {
-                $cards = Treatments::unknownQuery(DB::table('avoucher_codes as c'))->where('c.type', 'gift_card')->where('c.issuer', $entity)
-                    ->where('c.created_at', '>=', $from)->orderBy('c.id')->get(['c.id', 'c.created_at']);
-
-                foreach ($cards as $card) {
-                    $known = $treatments->skus((int) $card->id);
-                    $issued = Carbon::parse($card->created_at)->toDateString();
-
-                    // Only where this rule wins on the issue day, as for a new card: an SKU exception in force (even one
-                    // that leaves the card unknown) stays. A card issued before SKUs were recorded matches only `*`.
-                    if ((int) $treatments->rule($entity, $known, $issued)?->id === (int) $rule->id) {
-                        $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
-
-                        // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.
-                        if (DB::table('avoucher_card_treatments')->where('code_id', (int) $card->id)->where('treatment', '!=', Treatment::UNKNOWN)->lockForUpdate()->first(['id']) !== null) {
-                            continue;
-                        }
-
-                        $classification = $treatments->classify((int) $card->id, $treatment, $issued, $entity, $reason, $actor, (string) $rule->uuid);
-                        $this->app->make(LiabilityLedger::class)->classified((int) $card->id, $classification, $actor);
-                        $applied++;
-                    }
-                }
-            }
-
-            return [$rule, $applied];
-        });
+        [$rule, $applied] = DB::transaction(fn (): array => $this->applyRule($entity, $sku, $treatment, $from, $reason, $actor, $apply));
 
         return ['rule' => $this->rule($rule), 'classified' => $applied];
     }
 
     /**
-     * Classifies one card from a day on (default: its issue day). Changing a known treatment needs
+     * Saves an approved rule and, with `$apply`, classifies the unknown cards it wins for; inside the caller's transaction.
+     *
+     * @return array{0: object, 1: int} the rule and how many cards it classified
+     */
+    private function applyRule(string $entity, string $sku, string $treatment, string $from, string $reason, string $actor, bool $apply): array
+    {
+        $treatments = $this->app->make(Treatments::class);
+        $rule = $treatments->approve($entity, $sku, $treatment, $from, $reason, $actor);
+        $applied = 0;
+
+        foreach ($apply ? $treatments->undecided($rule) : [] as $card) {
+            $this->app->make(GiftCardBalance::class)->lockCards([$card->id]);
+
+            // Classified by another manager since the query: a locking read, as this transaction's snapshot predates the lock.
+            if (DB::table('avoucher_card_treatments')->where('code_id', $card->id)->where('treatment', '!=', Treatment::UNKNOWN)->lockForUpdate()->first(['id']) !== null) {
+                continue;
+            }
+
+            $classification = $treatments->classify($card->id, $treatment, $card->issued, $entity, $reason, $actor, (string) $rule->uuid);
+            $this->app->make(LiabilityLedger::class)->classified($card->id, $classification, $actor);
+            $applied++;
+        }
+
+        return [$rule, $applied];
+    }
+
+    /**
+     * Classifies one card from a day on (default: its issue day); a person only. Changing a known treatment needs
      * `confirm`; movements already recorded keep the treatment they were recorded under.
      *
      * @param array<string, mixed> $a
@@ -377,6 +471,8 @@ final class Operations
     {
         $this->writeGate();
         $this->access->require(Permissions::MANAGE);
+        $this->personOnly('Only a person decides how a card is treated: packages book by it and it cannot be undone. There is no page for one card yet, so this card waits for a person. '
+            . 'If a rule for its SKU would fit, propose it with avoucher.treatment.propose; a person approves it in the manager, ' . self::PAGE . '.');
         $uuid = strtolower($this->required($a, 'card', 36));
 
         if (preg_match(self::UUID, $uuid) !== 1) {
@@ -578,6 +674,30 @@ final class Operations
         ];
     }
 
+    /** @return array<string, mixed> */
+    private function proposal(object $row): array
+    {
+        $open = $row->status === Proposals::OPEN;
+
+        return [
+            'id' => (string) $row->uuid,
+            'status' => (string) $row->status,
+            'entity' => (string) $row->entity,
+            'sku' => (string) $row->sku,
+            'treatment' => (string) $row->treatment,
+            'effective_from' => substr((string) $row->effective_from, 0, 10),
+            'reason' => self::redact((string) $row->reason),
+            'proposed_by' => self::redact((string) $row->actor),
+            'proposed_at' => self::time($row->created_at),
+            'decided_by' => $row->decided_by === null ? null : self::redact((string) $row->decided_by),
+            'decided_at' => self::time($row->decided_at),
+            'decision_reason' => $row->decision_reason === null ? null : self::redact((string) $row->decision_reason),
+            'rule' => $row->rule_uuid === null ? null : (string) $row->rule_uuid,
+        ] + ($open ? ['unknown_cards' => count($this->app->make(Treatments::class)->undecided((object) [
+            'entity' => (string) $row->entity, 'sku' => (string) $row->sku, 'treatment' => (string) $row->treatment, 'effective_from' => (string) $row->effective_from,
+        ]))] : []);
+    }
+
     /**
      * @param array<string, mixed> $data
      * @return array<string, scalar|null>
@@ -747,11 +867,43 @@ final class Operations
         $this->gate->check($destructive);
     }
 
+    /** What cannot be undone in the books is decided by a signed-in person, never by an agent. */
+    private function personOnly(string $message): void
+    {
+        if ($this->access->channel !== Access::MANAGER) {
+            throw AdminFailure::refused($message, 403);
+        }
+    }
+
     private function confirmed(array $a): void
     {
         if (!$this->flag($a, 'confirm')) {
             throw AdminFailure::invalid('confirm', 'This cannot be undone: tell the owner exactly what will happen and call again with confirm=true only after they agreed.');
         }
+    }
+
+    /** @return array{0: string, 1: string, 2: string, 3: string} entity, SKU pattern, treatment and first day of a rule */
+    private function ruleTerms(array $a): array
+    {
+        $treatment = $this->treatment($a, Treatment::ALL);
+        $from = $this->day($a, 'from') ?? throw AdminFailure::invalid('from', 'from is required: the first day (YYYY-MM-DD) the treatment applies.');
+        $entity = $this->text($a, 'entity', 64);
+
+        return [$entity !== '' ? $entity : $this->app->make(GiftCardSettings::class)->issuer, Treatments::pattern($this->text($a, 'sku', 191)), $treatment, $from];
+    }
+
+    /** The proposal of the call, its row locked; refused once somebody decided it. */
+    private function openProposal(array $a): object
+    {
+        $uuid = strtolower($this->required($a, 'proposal', 36));
+        $row = $this->app->make(Proposals::class)->locked($uuid)
+            ?? throw new AdminFailure('avoucher.proposal_not_found', 'No proposal with that id.', 404);
+
+        if ($row->status !== Proposals::OPEN) {
+            throw new AdminFailure('avoucher.proposal_decided', "This proposal was {$row->status} already.", 409);
+        }
+
+        return $row;
     }
 
     /** @param list<string> $allowed */

@@ -1,13 +1,16 @@
 <?php
 
 use Carbon\Carbon;
+use Elcreator\aFina\Admin\Access;
 use Elcreator\aFina\Manager\ModuleController;
 use Elcreator\aFina\Manager\PackageTabs;
 use Elcreator\aFina\Manager\Ui;
 use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\Accounting\Treatments;
+use Elcreator\aVoucher\Admin\Operations;
 use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Manager\VoucherTab;
+use Elcreator\aVoucher\Manager\ManagerGate;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Http\RedirectResponse;
@@ -254,6 +257,88 @@ it('shows the treatment rules and adds one, escaping what people typed', functio
     avoucherPagePost('treatments/approve', ['from' => '', 'sku' => 'SPA-1'] + $form);
     expect(avoucherPage())->toContain('enter the first day')->toContain('value="SPA-1"')->toContain('<option value="multi_purpose"  selected')
         ->and(DB::table('avoucher_treatment_rules')->count())->toBe(2);
+});
+
+/** A proposal over the agents' channel; McpToolsTest covers the tool itself. */
+function avoucherPageProposal(array $change = []): string
+{
+    return (new Operations(Illuminate\Container\Container::getInstance(), Access::current(Access::MCP), new ManagerGate()))->treatmentPropose($change + ['treatment' => 'multi_purpose', 'from' => '2026-12-01', 'sku' => 'gift-*', 'reason' => '<i>Any goods</i>'])['proposal']['id'];
+}
+
+/** The fields of its approval form as the page shows them. */
+function avoucherPageApproval(string $id): array
+{
+    preg_match('/name="proposal" value="' . $id . '">\s*<input type="hidden" name="cards" value="(\d+)">/', avoucherPage(), $m);
+
+    return ['proposal' => $id, 'cards' => $m[1], 'reason' => 'Accountant agreed', 'confirm' => '1'];
+}
+
+it('lists an agent\'s proposal with its reason and the cards it would decide, and a person approves it once', function () {
+    expect(avoucherPage())->not->toContain('Proposed treatment rules');
+
+    $card = avoucherCard(2500);
+    app(Treatments::class)->stampIssued($card['id'], 'shop', ['GIFT-1'], Carbon::now());
+    $id = avoucherPageProposal();
+
+    expect(avoucherPage())->toContain('Waiting for your decision: 1')->toContain('Multi-purpose voucher for GIFT-*')->toContain('mcp:5')
+        ->toContain('&lt;i&gt;Any goods')->not->toContain('<i>Any')->toContain('that this rule would decide now: 1')->toContain('No rule yet')->not->toContain('aVoucher::global');
+
+    $form = avoucherPageApproval($id);
+    avoucherPagePost('proposals/approve', ['confirm' => ''] + $form);
+    expect(avoucherPage())->toContain('tick the confirmation')->toContain('value="Accountant agreed"')
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(0);
+
+    expect(avoucherPageQuery(avoucherPagePost('proposals/approve', $form)))->toBe(['tab' => VoucherTab::KEY])
+        ->and(avoucherPage())->toContain('Existing cards decided by it: 1')->toContain('manager:5')->not->toContain('Proposed treatment rules')
+        ->and(app(Treatments::class)->latest($card['id'])->treatment)->toBe('multi_purpose');
+
+    avoucherPagePost('proposals/approve', $form);
+    expect(avoucherPage())->toContain('this proposal was decided already')
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(1);
+});
+
+it('shows the new number of cards when it changed after the form was opened', function () {
+    avoucherCard(2500);
+    $id = avoucherPageProposal(['sku' => '*']);
+    $form = avoucherPageApproval($id);
+    avoucherCard(1000);
+    avoucherPagePost('proposals/approve', $form);
+
+    expect($form['cards'])->toBe('1')
+        ->and(avoucherPage())->toContain('another number of cards now: 2')->toContain('that this rule would decide now: 2')
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(0)
+        ->and(DB::table('avoucher_card_treatments')->count())->toBe(0);
+});
+
+it('declines a proposal, and offers no decision to a manager who may only view', function () {
+    $id = avoucherPageProposal();
+    $form = avoucherPageApproval($id);
+    avoucherPageManager(Permissions::VIEW);
+    expect(avoucherPage())->toContain('GIFT-*')->not->toContain('<form');
+
+    foreach (['approve', 'decline'] as $decision) {
+        avoucherPagePost('proposals/' . $decision, $form);
+        expect(avoucherPage())->toContain('you need the permission afina_manage');
+    }
+
+    avoucherPageManager(Permissions::VIEW, Permissions::MANAGE);
+    avoucherPagePost('proposals/decline', ['proposal' => $id, 'reason' => 'Only for the spa']);
+    $row = DB::table('avoucher_treatment_proposals')->first();
+
+    expect(avoucherPage())->toContain('The proposal was declined')->not->toContain('Proposed treatment rules')
+        ->and([$row->status, $row->decided_by, $row->decision_reason])->toBe(['declined', 'manager:5', 'Only for the spa'])
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(0);
+
+    avoucherPagePost('proposals/decline', ['proposal' => 'x']);
+    expect(avoucherPage())->toContain('there is no such proposal');
+});
+
+it('shows the oldest proposals first and says that there are more', function () {
+    foreach (range(1, 11) as $n) {
+        avoucherPageProposal(['sku' => "SKU-{$n}-X"]);
+    }
+
+    expect(avoucherPage())->toContain('Waiting for your decision: 11')->toContain('The oldest 10 are shown.')->toContain('SKU-1-X')->not->toContain('SKU-11-X');
 });
 
 it('pages the treatment rules', function () {

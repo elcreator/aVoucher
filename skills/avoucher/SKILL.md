@@ -67,10 +67,13 @@ balance, or to find out a full code: there is no tool for that, by design.
 6. **Treatments are the owner's decision.** Never choose single-purpose,
    multi-purpose, promotional or customer credit yourself. List cards waiting for
    one with `avoucher.giftcards` `{"review": true}`, ask the owner (or their
-   accountant), then record exactly what they said with
-   `avoucher.treatment.approve` (a rule from a day on) or
-   `avoucher.giftcard.classify` (one card). Changing a decided treatment needs the
-   owner's yes and `confirm=true`.
+   accountant), then propose the rule with `avoucher.treatment.propose`, with the
+   reason in their words. A proposal changes nothing: tell the owner to approve or
+   decline it in the manager (aFina module, tab Gift cards) and how many cards it
+   would classify now (`unknown_cards`). `avoucher.treatment.approve` and
+   `avoucher.giftcard.classify` always refuse you, even after the owner's yes: do
+   not try them. One card alone waits for a person. If a person declined a rule, do
+   not propose it again; `avoucher.treatments` `{"proposals": true}` shows what was decided and why.
 7. **Expired cards are released only on the owner's word.** List those that still owe
    money with `avoucher.giftcards` `{"expired": true}`. Call `avoucher.giftcard.release`
    without `confirm` first, tell the owner the card, amount and expiry day it answers,
@@ -116,9 +119,10 @@ balance, or to find out a full code: there is no tool for that, by design.
 | `avoucher.promo.create` | write | `name`*, `percent` or `amount` + `currency`, `min_subtotal`, `skus`, `categories`, `max_uses`, `max_uses_per_customer`, `starts`, `ends`, `stackable`, `shipping`, `code`, `generate`, `reason`* |
 | `avoucher.promo.disable` | write | `promotion`*, `reason`* |
 | `avoucher.giftcard.void` | destructive | `card`* (id from `avoucher.giftcards`), `reason`*, `confirm`* |
-| `avoucher.treatments` | read | `entity`, `page` |
-| `avoucher.treatment.approve` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `apply_to_unknown`, `reason`* |
-| `avoucher.giftcard.classify` | write | `card`*, `treatment`*, `from`, `confirm` (to change a decided one), `reason`* |
+| `avoucher.treatments` | read | `entity`, `proposals` (the proposed rules instead), `page` |
+| `avoucher.treatment.propose` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `reason`* |
+| `avoucher.treatment.approve` | write | people only: always refuses an agent |
+| `avoucher.giftcard.classify` | write | people only: always refuses an agent |
 | `avoucher.giftcard.release` | destructive | `card`*, `confirm`, `amount_minor` and `expired_on` (both with `confirm`), `reason` |
 
 `*` required.

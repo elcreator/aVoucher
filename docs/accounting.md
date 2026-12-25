@@ -41,8 +41,9 @@ amount that the payments settle.
 
 ## Treatments
 
-A manager records how gift cards are treated: a rule on the [manager page](gift-cards.md#the-manager-page) or through MCP
-([AI agents](mcp.md)) with `avoucher.treatment.approve`, one card with `avoucher.giftcard.classify`. aVoucher never picks one itself and keeps no default.
+A manager records how gift cards are treated: a rule on the [manager page](gift-cards.md#the-manager-page). An AI agent
+can only propose a rule there ([AI agents](mcp.md)), with `avoucher.treatment.propose`; a proposal has no effect until a
+person approves it. aVoucher never picks a treatment itself and keeps no default.
 
 | Treatment | Meaning | The voucher's own tax point |
 | --- | --- | --- |
@@ -59,10 +60,10 @@ A manager records how gift cards are treated: a rule on the [manager page](gift-
   treatment `unknown` sends new cards back to review. Rules are never changed or deleted; a later one supersedes.
 - **A card's classification** keeps the treatment, the day it applies from, the entity, the SKU, the source (`rule`,
   `manager`, or `none` for unknown), the rule and the reason. A later classification is added beside it and applies from
-  its own day. Changing a decided treatment needs `confirm=true`.
+  its own day.
 - **Unknown stays unknown.** A card issued without a rule, and every card issued before treatments were recorded, is `unknown`. It is issued,
-  paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards, and
-  `avoucher.treatment.approve` with `apply_to_unknown=true` classifies those of the rule's entity issued from its first
+  paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards. An
+  approved proposal, or a rule added with the choice to apply it to cards not decided yet, classifies those of the rule's entity issued from its first
   day on for which it is the rule in force, as for a card issued now: a more specific rule keeps its cards, even one
   that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`).
 - **No global tax assumption.** The treatments are the EU VAT notions. For a shop outside the EU, or a card the
