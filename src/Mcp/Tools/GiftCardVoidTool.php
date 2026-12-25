@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 
 #[Name('avoucher.giftcard.void')]
-#[Description('DESTRUCTIVE: void one unused gift card (balance still equal to its nominal), for example of a refunded order; the code stops working for good. A partly spent card is refused. Only with the owner\'s explicit consent: say which card (****-last4, order) and what follows, then call with confirm=true.')]
+#[Description('For people only: an agent is always refused, as voiding a gift card cannot be undone. A person must do it and there is no page for it yet, so the card stays as it is; tell the owner that.')]
 class GiftCardVoidTool extends AvoucherTool implements DestructiveSite, WritesSite
 {
     protected const PERMISSION = Permissions::MANAGE;

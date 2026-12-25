@@ -274,22 +274,44 @@ it('voids only an unused card that no checkout holds, after confirm=true', funct
     DB::table('avoucher_gift_cards')->where('code_id', $spent['id'])->update(['balance_minor' => 3000]);
     DB::table('avoucher_gift_cards')->where('code_id', $held['id'])->update(['held_minor' => 5000]);
     $uuid = static fn (array $card) => (string) DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid');
+    $void = static fn (string $card) => ['card' => $card, 'reason' => 'order refunded', 'confirm' => true];
 
-    $unconfirmed = avoucherMcpError('giftcardVoid', ['card' => $uuid($unused), 'reason' => 'order refunded']);
-    $partly = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($spent), 'reason' => 'order refunded', 'confirm' => true]);
-    $holding = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($held), 'reason' => 'order refunded', 'confirm' => true]);
-    $voided = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($unused), 'reason' => 'order refunded', 'confirm' => true]);
-    $again = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($unused), 'reason' => 'order refunded', 'confirm' => true]);
+    $unconfirmed = avoucherPersonError('giftcardVoid', ['card' => $uuid($unused), 'reason' => 'order refunded']);
+    $partly = avoucherPersonError('giftcardVoid', $void($uuid($spent)));
+    $holding = avoucherPersonError('giftcardVoid', $void($uuid($held)));
+    $voided = avoucherPersonCall('giftcardVoid', $void($uuid($unused)));
+    $again = avoucherPersonError('giftcardVoid', $void($uuid($unused)));
 
     expect($unconfirmed->extra['errors'])->toHaveKey('confirm')
-        ->and($partly['data'])->toMatchArray(['ok' => false, 'error' => 'refused'])
-        ->and($holding['data'])->toMatchArray(['ok' => false, 'error' => 'avoucher.conflict'])
+        ->and($partly->error)->toBe('refused')
+        ->and($holding->error)->toBe('avoucher.conflict')
         ->and($voided['data']['card'])->toMatchArray(['status' => 'void', 'usable' => false, 'balance_minor' => 5000])
-        ->and(end($voided['data']['card']['journal']))->toMatchArray(['action' => 'voided', 'actor' => 'mcp:' . AVOUCHER_MCP_MANAGER, 'data' => ['reason' => 'order refunded']])
-        ->and($again['data']['error'])->toBe('avoucher.conflict')
+        ->and(end($voided['data']['card']['journal']))->toMatchArray(['action' => 'voided', 'actor' => 'manager:' . AVOUCHER_MCP_MANAGER, 'data' => ['reason' => 'order refunded']])
+        ->and($again->error)->toBe('avoucher.conflict')
         ->and(DB::table('avoucher_codes')->whereIn('id', [$spent['id'], $held['id']])->pluck('status')->unique()->all())->toBe(['active'])
-        ->and(avoucherMcpError('giftcardVoid', ['card' => 'not-a-uuid', 'reason' => 'r', 'confirm' => true])->error)->toBe('invalid')
-        ->and(avoucherMcpError('giftcardVoid', ['card' => '0192a4f0-7c1e-7d3a-9b1e-000000000000', 'reason' => 'r', 'confirm' => true])->error)->toBe('not_found');
+        ->and(avoucherPersonError('giftcardVoid', $void('not-a-uuid'))->error)->toBe('invalid')
+        ->and(avoucherPersonError('giftcardVoid', $void('0192a4f0-7c1e-7d3a-9b1e-000000000000'))->error)->toBe('not_found');
+});
+
+it('refuses an agent that releases or voids a card, whatever it sends, and writes nothing', function () {
+    $card = avoucherCard(5000);
+    DB::table('avoucher_codes')->where('id', $card['id'])->update(['expires_at' => Carbon::now()->subDays(3)]);
+    $uuid = (string) DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid');
+    // Role 1, the confirmation and the matching amount and day change nothing.
+    avoucherMcpAs(AVOUCHER_MCP_MANAGER, [Permissions::VIEW, Permissions::MANAGE], 1);
+    $args = ['card' => $uuid, 'confirm' => true, 'amount_minor' => 5000, 'expired_on' => Carbon::now()->subDays(3)->toDateString(), 'reason' => 'The owner agreed'];
+    $release = avoucherMcpCall(Tools\GiftCardReleaseTool::class, $args);
+    $quote = avoucherMcpCall(Tools\GiftCardReleaseTool::class, ['card' => $uuid]);
+    $void = avoucherMcpCall(Tools\GiftCardVoidTool::class, $args);
+
+    expect($release['data'])->toMatchArray(['ok' => false, 'error' => 'refused', 'status' => 403])
+        ->and($release['data']['message'])->toContain('Only a person')->toContain('tab Gift cards')
+        ->and($quote['data'])->toMatchArray(['error' => 'refused', 'status' => 403])->not->toHaveKey('release')
+        ->and($void['data'])->toMatchArray(['ok' => false, 'error' => 'refused', 'status' => 403])
+        ->and($void['data']['message'])->toContain('A person must do it')->toContain('no page for it yet')
+        ->and(DB::table('avoucher_codes')->where('id', $card['id'])->value('status'))->toBe('active')
+        ->and(DB::table('avoucher_liability_movements')->count())->toBe(0)
+        ->and(DB::table('avoucher_journal')->whereIn('action', ['voided', 'expiry_released'])->count())->toBe(0);
 });
 
 it('never answers with a full code, wherever one is planted', function () {
@@ -344,12 +366,11 @@ it('shows ids in the journal as they are and masks codes in any field', function
             'reason' => "order {$order} ref 9876543298765432, card {$card['code']}"])],
     ]);
 
-    $void = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid, 'reason' => "refund of order {$order} (ref 9876543298765432)", 'confirm' => true]);
+    avoucherPersonCall('giftcardVoid', ['card' => $uuid, 'reason' => "refund of order {$order} (ref 9876543298765432)", 'confirm' => true]);
     $journal = avoucherMcpCall(Tools\GiftCardsTool::class, ['order' => '900'])['data']['cards'][0]['journal'];
     [$redeemed, $note, $voided] = array_slice($journal, -3);
 
-    expect($void['ok'])->toBeTrue()
-        ->and($redeemed['data'])->toBe(['redemption' => $redemption, 'amount_minor' => 1000, 'order_source' => 'scommerce', 'order_local_id' => $order])
+    expect($redeemed['data'])->toBe(['redemption' => $redemption, 'amount_minor' => 1000, 'order_source' => 'scommerce', 'order_local_id' => $order])
         ->and($note['actor'])->toBe('mcp:[code]')
         ->and($note['data'])->toBe(['redemption' => '[code]', 'credit' => '[code]', 'batch' => 'x', 'order_local_id' => '[code]', 'order_source' => '[code]',
             'reason' => "order {$order} ref 9876543298765432, card [code]"])
@@ -437,7 +458,7 @@ it('lists unknown cards for review, and lets a person approve a rule and classif
             'data' => ['classification' => $changed['treatment']['classification'], 'treatment' => 'single_purpose', 'reason' => 'Accountant: only for the spa']]);
 
     // Voiding records a release of what the card owed, under the treatment in force.
-    $voided = avoucherMcpCall(Tools\GiftCardVoidTool::class, ['card' => $uuid($other), 'reason' => 'order refunded', 'confirm' => true])['data']['card'];
+    $voided = avoucherPersonCall('giftcardVoid', ['card' => $uuid($other), 'reason' => 'order refunded', 'confirm' => true])['data']['card'];
     expect(array_column($voided['movements'], 'kind'))->toBe(['opening', 'void'])
         ->and(array_column($voided['movements'], 'role'))->toBe(['memo', 'release'])
         ->and($voided['liability_minor'])->toBe(0)

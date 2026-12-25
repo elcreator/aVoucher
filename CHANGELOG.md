@@ -25,9 +25,11 @@
   keep releasing, set `automatic`; with `manual` it only lists the cards.** Movements already released stay as they are,
   and neither setting touches the holder's balance or books income.
 - Added: expired cards that still owe money are listed by `avoucher.giftcards` with `expired=true` and by
-  `avoucher:giftcards:expiry`. A person releases one with the MCP tool `avoucher.giftcard.release` or the command's
-  `--release=<card id> --actor=<who>`, after confirming the amount and the expiry day; the reason is optional. The tool is destructive, like
-  `avoucher.giftcard.void`: it needs eMCP's destructive tools enabled and the `mcp:destructive` scope.
+  `avoucher:giftcards:expiry`. A person releases one on the manager page or with the command's
+  `--release=<card id> --actor=<who>`, after confirming the amount and the expiry day. The MCP tool
+  `avoucher.giftcard.release` always refuses an AI agent (`refused`, 403) and names the manager page.
+- Changed: `avoucher.giftcard.void` now always refuses an AI agent (`refused`, 403), as voiding cannot be undone. A
+  person must do it and there is no page for it yet. `GiftCardVoids::voidUnused()` is unchanged.
 - Added: a **Gift cards** tab in aFina's manager module, which needs no eMCP. It lists the expired cards that still owe
   money, releases one of them (`afina_manage`, a reason and a confirmation that names the amount; amount and expiry day are
   checked again when it is sent), and shows and adds treatment rules.

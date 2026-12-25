@@ -518,6 +518,7 @@ final class Operations
     {
         $this->writeGate(true);
         $this->access->require(Permissions::MANAGE);
+        $this->personOnly('Only a person releases what an expired card owes: it cannot be undone. A person does it in the manager, ' . self::PAGE . '.');
         $uuid = strtolower($this->required($a, 'card', 36));
 
         if (preg_match(self::UUID, $uuid) !== 1) {
@@ -563,6 +564,7 @@ final class Operations
     {
         $this->writeGate(true);
         $this->access->require(Permissions::MANAGE);
+        $this->personOnly('Only a person voids a gift card: it cannot be undone. A person must do it, and there is no page for it yet, so the card stays as it is.');
         $uuid = strtolower($this->required($a, 'card', 36));
 
         if (preg_match(self::UUID, $uuid) !== 1) {
