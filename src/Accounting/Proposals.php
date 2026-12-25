@@ -23,7 +23,13 @@ final class Proposals
     {
     }
 
-    public function open(string $entity, string $sku, string $treatment, string $effectiveFrom, string $reason, string $actor): object
+    /**
+     * The proposal of exactly this rule, stored now unless the rule was proposed before, whatever became of that
+     * one. The unique `terms_key` decides between concurrent calls.
+     *
+     * @return array{0: object, 1: bool} the row and whether this call stored it
+     */
+    public function open(string $entity, string $sku, string $treatment, string $effectiveFrom, string $reason, string $actor): array
     {
         if (!Treatment::valid($treatment)) {
             throw new \InvalidArgumentException('Unknown treatment.');
@@ -40,20 +46,19 @@ final class Proposals
             'status' => self::OPEN,
             'created_at' => Carbon::now(),
         ];
+        // The entity folded to lower case: MySQL matches rules to cards that way.
+        $row['terms_key'] = hash('sha256', json_encode([mb_strtolower($row['entity']), $row['sku'], $row['treatment'], $row['effective_from']], JSON_THROW_ON_ERROR));
 
-        return DB::transaction(function () use ($row): object {
-            $id = DB::table(self::TABLE)->insertGetId($row);
-            $this->journal->record(null, 'treatment_proposed', $row['actor'], ['proposal' => $row['uuid'], 'treatment' => $row['treatment'], 'reason' => $row['reason']]);
+        return DB::transaction(function () use ($row): array {
+            $created = DB::table(self::TABLE)->insertOrIgnore($row) === 1;
 
-            return DB::table(self::TABLE)->where('id', $id)->first();
+            if ($created) {
+                $this->journal->record(null, 'treatment_proposed', $row['actor'], ['proposal' => $row['uuid'], 'treatment' => $row['treatment'], 'reason' => $row['reason']]);
+            }
+
+            // A locking read: a plain one may not see the row a concurrent call has just committed.
+            return [DB::table(self::TABLE)->where('terms_key', $row['terms_key'])->lockForUpdate()->first(), $created];
         });
-    }
-
-    /** The latest proposal of exactly this rule, whatever became of it. */
-    public function latest(string $entity, string $sku, string $treatment, string $effectiveFrom): ?object
-    {
-        return DB::table(self::TABLE)->where('entity', $entity)->where('sku', Treatments::pattern($sku))->where('treatment', $treatment)
-            ->where('effective_from', Treatments::day($effectiveFrom))->orderByDesc('id')->first();
     }
 
     /** @return list<object> open ones oldest first, or all newest first */

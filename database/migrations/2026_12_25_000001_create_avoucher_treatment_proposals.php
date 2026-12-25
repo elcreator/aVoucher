@@ -12,6 +12,8 @@ return new class extends Migration {
             Schema::create('avoucher_treatment_proposals', function (Blueprint $table) {
                 $table->bigIncrements('id');
                 $table->char('uuid', 36)->unique();
+                // Hash of the four terms: one proposal per rule, ever. An index over the columns would be too long for MySQL.
+                $table->char('terms_key', 64)->unique();
                 $table->string('entity', 64);
                 $table->string('sku', 191); // `*`, an exact SKU, or a prefix ending in `*`
                 $table->string('treatment', 32);

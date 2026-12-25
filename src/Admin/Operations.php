@@ -350,17 +350,13 @@ final class Operations
         $this->access->require(Permissions::MANAGE);
         [$entity, $sku, $treatment, $from] = $this->ruleTerms($a);
         $reason = $this->reason($a);
-        $proposals = $this->app->make(Proposals::class);
-        $row = $proposals->latest($entity, $sku, $treatment, $from);
+        [$row, $created] = $this->app->make(Proposals::class)->open($entity, $sku, $treatment, $from, $reason, $this->access->actorId());
 
         // A person's decision stands: the same rule is not put to them again.
-        if ($row !== null && $row->status !== Proposals::OPEN) {
+        if ($row->status !== Proposals::OPEN) {
             throw new AdminFailure('avoucher.proposal_decided', "A person {$row->status} exactly this rule already. Do not propose it again; a person can still add it in the manager, " . self::PAGE . '.', 409,
                 ['proposal' => $this->proposal($row)]);
         }
-
-        $created = $row === null;
-        $row ??= $proposals->open($entity, $sku, $treatment, $from, $reason, $this->access->actorId());
 
         return ['proposal' => $this->proposal($row), 'created' => $created, 'next' => 'Nothing is classified yet: a person approves or declines it in the manager, ' . self::PAGE . '.'];
     }

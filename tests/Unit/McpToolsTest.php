@@ -528,6 +528,22 @@ it('stores an agent\'s proposal once, without classifying anything, and lets onl
         ->and(DB::table('avoucher_treatment_rules')->count())->toBe(1);
 });
 
+it('keeps one proposal per rule when two calls propose it at once', function () {
+    $proposals = Illuminate\Container\Container::getInstance()->make(Elcreator\aVoucher\Accounting\Proposals::class);
+    // What two concurrent calls do: each stores without having seen the other's proposal.
+    [$first, $created] = $proposals->open('shop', 'gift-*', 'multi_purpose', '2026-12-01', 'Usable for any goods', 'mcp:1');
+    [$second, $again] = $proposals->open('Shop', 'GIFT-*', 'multi_purpose', '2026-12-01', 'Usable for any goods', 'mcp:2');
+
+    expect($created)->toBeTrue()->and($again)->toBeFalse()
+        ->and($second->uuid)->toBe($first->uuid)
+        ->and(DB::table('avoucher_treatment_proposals')->count())->toBe(1)
+        ->and(DB::table('avoucher_journal')->where('action', 'treatment_proposed')->count())->toBe(1);
+
+    $twin = ['uuid' => (string) Illuminate\Support\Str::uuid()] + (array) $first;
+    unset($twin['id']);
+    expect(fn () => DB::table('avoucher_treatment_proposals')->insert($twin))->toThrow(Illuminate\Database\QueryException::class);
+});
+
 it('does not let an agent repeat a proposal a person declined, but takes another one', function () {
     avoucherCard(5000);
     $args = ['treatment' => 'promotional', 'from' => '2026-01-01', 'sku' => 'gift-*', 'reason' => 'Looks like a giveaway'];

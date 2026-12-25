@@ -39,7 +39,7 @@
   liability. The **Gift cards** tab lists the open proposals with who proposed them, why and how many cards not decided yet each would
   classify now; a person approves (nothing is changed if that number is another one by then) or declines.
   `avoucher.treatments` with `proposals=true` shows agents what became of them. A declined or approved rule cannot be
-  proposed again unchanged. Run the migrations.
+  proposed again unchanged, and calls made at the same time store one proposal. Run the migrations.
 - Added: `avoucher.giftcards` with `expired=true` gives `expired_on`, the day a release confirms, in the site's time zone;
   `avoucher.treatments` takes `page` and says with `truncated` when there are more rules.
 - Changed: `GiftCardVoids::voidUnused()` checks the balance again under the card row lock before voiding.
