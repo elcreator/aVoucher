@@ -57,7 +57,7 @@ final class Proposals
             }
 
             // A locking read: a plain one may not see the row a concurrent call has just committed.
-            return [DB::table(self::TABLE)->where('terms_key', $row['terms_key'])->lockForUpdate()->first(), $created];
+            return [DB::table(self::TABLE)->where('terms_key', $row['terms_key'])->sharedLock()->first(), $created];
         });
     }
 
