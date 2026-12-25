@@ -34,7 +34,7 @@ final class VoucherCapabilities
                     'aVoucher computes no tax. It passes the treatment on with each payment by card; whether an accounting service uses it is up to its connector.',
                     'Payments recorded before the treatment was passed on carry none.',
                 ],
-                manualRoute: 'Let your accountant decide how each kind of voucher is treated and record it with avoucher.treatment.approve. List the cards still unknown with avoucher.giftcards (review=true) and classify them with avoucher.giftcard.classify.'),
+                manualRoute: 'Let your accountant decide how each kind of voucher is treated and record it as a rule in the manager: aFina module, tab Gift cards. An AI agent can list the cards still unknown with avoucher.giftcards (review=true) and propose a rule with avoucher.treatment.propose; only a person approves it.'),
         ]);
     }
 }

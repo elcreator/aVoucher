@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 
 #[Name('avoucher.giftcard.release')]
-#[Description('DESTRUCTIVE: release what one expired gift card still owes (a card listed by avoucher.giftcards with expired=true): records one expiry movement dated at the expiry, which cannot be undone. The holder\'s balance stays and nothing is booked in an accounting service. Call it without confirm first: the refusal says the card, amount and expiry day. Tell the owner exactly that, and only after they agreed call again with confirm=true, that amount_minor and that expired_on.')]
+#[Description('For people only: an agent is always refused, as releasing what an expired gift card owes cannot be undone. List such cards with avoucher.giftcards (expired=true) and tell the owner; a person releases one in the manager, aFina module, tab Gift cards.')]
 class GiftCardReleaseTool extends AvoucherTool implements DestructiveSite, WritesSite
 {
     protected const PERMISSION = Permissions::MANAGE;

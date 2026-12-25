@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsDestructive;
 
 #[Name('avoucher.giftcard.classify')]
-#[Description('Classify one gift card as the owner decided (single_purpose, multi_purpose, promotional or customer_credit), from a day on (default: its issue day), typically a card listed by avoucher.giftcards with review=true. Changing a treatment already decided needs confirm=true after the owner agreed; movements already recorded keep theirs.')]
+#[Description('For people only: an agent is always refused, as the choice cannot be undone and other packages book by it. There is no page for one card yet, so the card waits for a person. If a rule for its SKU would fit, propose it with avoucher.treatment.propose; a person approves it in the manager, aFina module, tab Gift cards.')]
 #[IsDestructive(false)]
 class GiftCardClassifyTool extends AvoucherTool implements WritesSite
 {

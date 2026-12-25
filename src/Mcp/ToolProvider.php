@@ -17,7 +17,7 @@ final class ToolProvider implements Contract
         Tools\GiftCardsTool::class, Tools\PromosTool::class, Tools\PromoStatsTool::class,
         Tools\GiftCardResendTool::class, Tools\PromoCreateTool::class, Tools\PromoDisableTool::class,
         Tools\GiftCardVoidTool::class, Tools\TreatmentsTool::class, Tools\TreatmentApproveTool::class, Tools\GiftCardClassifyTool::class,
-        Tools\GiftCardReleaseTool::class,
+        Tools\GiftCardReleaseTool::class, Tools\TreatmentProposeTool::class,
     ];
 
     public function server(): string

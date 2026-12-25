@@ -146,9 +146,13 @@ changes need `afina_manage`.
   be undone, and needs a reason and a tick. The amount and the day are checked again when it is sent: if the card was
   spent, extended, voided or released meanwhile, nothing is written and the page shows what is true now. There is no
   release of several cards at once. See [Expired cards](accounting.md#expired-cards).
+- **Proposed treatment rules**, shown when there are any: what an AI agent [proposed](mcp.md), who and why, and how many
+  cards not decided yet the rule would decide now. The oldest 10 are shown. **Approve** saves the rule with your reason
+  and classifies these cards; it needs a tick, as it cannot be undone. If another number of cards would be decided by
+  then, nothing is changed and the page shows the new number. **Decline** changes no card; a reason is optional.
 - **Treatment of gift cards**: the approved rules, 50 per page, how many cards are not decided yet, and a form to add a
-  rule, with the choice to apply it to cards not decided yet. See [Treatments](accounting.md#treatments). One card is
-  classified with the MCP tool `avoucher.giftcard.classify`.
+  rule, with the choice to apply it to cards not decided yet. See [Treatments](accounting.md#treatments). There is
+  no form to classify one card yet; a rule for its exact SKU decides it together with the other cards of that SKU.
 
 Every change is recorded with the manager as `manager:<user id>`. The page needs aFina's manager module; the forms use the
 routes of a hidden module `aVoucher`, so a role also needs `exec_module`, as for aFina's module itself.

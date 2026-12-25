@@ -18,7 +18,7 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
 
 /**
  * The gift card tab of aFina's manager module: the expired cards that still owe money, the release of one of
- * them, and the treatment rules. It reads and changes through the same Operations as the agent tools.
+ * them, the proposed treatment rules a person decides, and the approved ones. It reads and changes through the same Operations as the agent tools.
  */
 final class VoucherTab
 {
@@ -57,6 +57,7 @@ final class VoucherTab
             'pages' => max(1, (int) ceil($list['expired_owing'] / Operations::CARD_LIMIT)),
             'release' => $manage && ($filters['release'] ?? '') !== '' ? $this->release($filters['release']) : null,
             'rules' => $rules,
+            'proposals' => $operations->treatmentProposals(['open' => true]),
             'unclassified' => $this->app->make(GiftCardRepository::class)->countUnclassified(null),
             'treatments' => Treatment::ALL,
             'issuer' => $this->app->make(GiftCardSettings::class)->issuer,

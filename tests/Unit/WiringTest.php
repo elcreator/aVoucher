@@ -282,7 +282,7 @@ it('answers for vouchers in place of the kernel, with evidence and the manual ro
     $kernel = avoucherSiteAnswers(avoucherCapabilities(avoucherBoot(['enabled' => false])));
 
     expect($answer->level)->toBe(CapabilityLevel::ASSISTED)
-        ->and($answer->manualRoute)->toContain('avoucher.giftcard.classify')
+        ->and($answer->manualRoute)->toContain('tab Gift cards')->toContain('avoucher.treatment.propose')
         ->and($registry->error('avoucher'))->toBeNull()
         ->and(EvidenceCheck::missing(VoucherCapabilities::declaration(), dirname(__DIR__, 2)))->toBe([])
         // Only the voucher area changes hands; switched off, the kernel's own line stays.

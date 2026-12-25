@@ -1,7 +1,7 @@
 {{--
     The gift card tab of aFina's manager module (VoucherTab), printed as it is inside the module page and its styles.
     View data: $ui (aFina's Ui), $t (a text of aVoucher), $action (base URL of the forms), $manage, $notice, $old (a refused form),
-    $list (expired cards that still owe money), $pages, $release (?array: the card to release, or why not), $rules, $unclassified,
+    $list (expired cards that still owe money), $pages, $release (?array: the card to release, or why not), $proposals (open ones, oldest first), $rules, $unclassified,
     $treatments, $issuer.
 --}}
 @if($notice)
@@ -62,6 +62,40 @@
             @if($list['page'] < $pages)<a href="{{ $ui->url(['release' => null, 'page' => $list['page'] + 1]) }}">{{ $t('page_next') }}</a>@endif
         </nav>
     @endif
+@endif
+
+@if($proposals['open'] > 0)
+    <h2 id="proposals">{{ $t('page_proposals_title') }}</h2>
+    <p class="af-note">{{ $t('page_proposals_help') }}</p>
+    <p>{{ $t('page_proposals_count', ['n' => $proposals['open']]) }}@if($proposals['truncated']) {{ $t('page_proposals_first', ['n' => count($proposals['proposals'])]) }}@endif</p>
+    @foreach($proposals['proposals'] as $proposal)
+        @php($name = ['treatment' => $t('treatment_' . $proposal['treatment']), 'sku' => $proposal['sku'] === '*' ? $t('page_every_card') : $proposal['sku']])
+        <section class="af-panel">
+            <h3>{{ $t('page_proposal_name', $name) }}</h3>
+            <p>{{ $t('page_col_from') }}: {{ $proposal['effective_from'] }}. {{ $t('page_col_entity') }}: {{ $proposal['entity'] }}.<br>
+                {{ $t('page_proposal_reason') }}: {{ $proposal['reason'] }}<br>
+                <span class="af-small af-muted">{{ $t('page_proposal_by') }}: {{ $proposal['proposed_by'] }}, {{ $ui->time($proposal['proposed_at']) }}</span></p>
+            <p><strong>{{ $t('page_proposal_cards', ['n' => $proposal['unknown_cards']]) }}</strong></p>
+            @if($manage)
+                <form class="af-form" method="post" action="{{ $action }}proposals/approve">
+                    <input type="hidden" name="_token" value="{{ $ui->csrf }}">
+                    <input type="hidden" name="return" value="{{ $ui->back() }}">
+                    <input type="hidden" name="proposal" value="{{ $proposal['id'] }}">
+                    <input type="hidden" name="cards" value="{{ $proposal['unknown_cards'] }}">
+                    <label>{{ $t('page_rule_reason') }}<input type="text" class="af-wide" name="reason" required maxlength="191" value="{{ ($old['proposal'] ?? '') === $proposal['id'] ? $old['reason'] : $proposal['reason'] }}"></label>
+                    <label class="af-check"><input type="checkbox" name="confirm" value="1" required> {{ $t('page_proposal_confirm', ['n' => $proposal['unknown_cards'], 'date' => $proposal['effective_from']]) }}</label>
+                    <button type="submit" class="af-btn" aria-label="{{ $t('page_proposal_approve') }}: {{ $t('page_proposal_name', $name) }}">{{ $t('page_proposal_approve') }}</button>
+                </form>
+                <form class="af-form" method="post" action="{{ $action }}proposals/decline">
+                    <input type="hidden" name="_token" value="{{ $ui->csrf }}">
+                    <input type="hidden" name="return" value="{{ $ui->back() }}">
+                    <input type="hidden" name="proposal" value="{{ $proposal['id'] }}">
+                    <label>{{ $t('page_proposal_decline_reason') }}<input type="text" class="af-wide" name="reason" maxlength="191"></label>
+                    <button type="submit" class="af-btn is-danger" aria-label="{{ $t('page_proposal_decline') }}: {{ $t('page_proposal_name', $name) }}">{{ $t('page_proposal_decline') }}</button>
+                </form>
+            @endif
+        </section>
+    @endforeach
 @endif
 
 <h2>{{ $t('page_rules_title') }}</h2>

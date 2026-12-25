@@ -51,6 +51,27 @@ final class VoucherController
         });
     }
 
+    /** Approves a proposed rule for the number of cards the form showed; another number by now changes nothing. */
+    public function approveProposal(Request $request): RedirectResponse
+    {
+        $in = self::pick($request, ['proposal', 'cards', 'reason', 'confirm']);
+
+        return $this->change($request, $in, ['proposal', 'reason'], [], static function (Operations $operations) use ($in): array {
+            return ['page_rule_saved', ['n' => $operations->treatmentProposalApprove($in)['classified']]];
+        });
+    }
+
+    public function declineProposal(Request $request): RedirectResponse
+    {
+        $in = self::pick($request, ['proposal', 'reason']);
+
+        return $this->change($request, $in, [], [], static function (Operations $operations) use ($in): array {
+            $operations->treatmentProposalDecline($in);
+
+            return ['page_proposal_declined', []];
+        });
+    }
+
     /**
      * @param array<string, string> $in
      * @param list<string> $keep fields the form gets back after a refusal
@@ -73,9 +94,12 @@ final class VoucherController
                 $e->error === 'forbidden' => ['page_forbidden', ''],
                 $e->error === 'invalid' => ['page_invalid', ''],
                 $e->error === 'not_found' => ['page_card_not_found', ''],
+                $e->error === 'avoucher.proposal_not_found' => ['page_proposal_not_found', ''],
+                $e->error === 'avoucher.proposal_decided' => ['page_proposal_decided', ''],
+                $e->error === 'avoucher.proposal_changed' => ['page_proposal_changed', ''],
                 default => ['page_refused', $e->getMessage()],
             };
-            PageNotice::keep(PageNotice::ERROR, $key, [], $detail, array_map(static fn (string $v) => mb_substr($v, 0, 500), array_intersect_key($in, array_flip($keep))));
+            PageNotice::keep(PageNotice::ERROR, $key, isset($e->extra['cards']) ? ['n' => (int) $e->extra['cards']] : [], $detail, array_map(static fn (string $v) => mb_substr($v, 0, 500), array_intersect_key($in, array_flip($keep))));
             $query += $again;
         }
 

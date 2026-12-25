@@ -41,8 +41,9 @@ amount that the payments settle.
 
 ## Treatments
 
-A manager records how gift cards are treated: a rule on the [manager page](gift-cards.md#the-manager-page) or through MCP
-([AI agents](mcp.md)) with `avoucher.treatment.approve`, one card with `avoucher.giftcard.classify`. aVoucher never picks one itself and keeps no default.
+A manager records how gift cards are treated: a rule on the [manager page](gift-cards.md#the-manager-page). An AI agent
+can only propose a rule there ([AI agents](mcp.md)), with `avoucher.treatment.propose`; a proposal has no effect until a
+person approves it. aVoucher never picks a treatment itself and keeps no default.
 
 | Treatment | Meaning | The voucher's own tax point |
 | --- | --- | --- |
@@ -59,12 +60,13 @@ A manager records how gift cards are treated: a rule on the [manager page](gift-
   treatment `unknown` sends new cards back to review. Rules are never changed or deleted; a later one supersedes.
 - **A card's classification** keeps the treatment, the day it applies from, the entity, the SKU, the source (`rule`,
   `manager`, or `none` for unknown), the rule and the reason. A later classification is added beside it and applies from
-  its own day. Changing a decided treatment needs `confirm=true`.
+  its own day.
 - **Unknown stays unknown.** A card issued without a rule, and every card issued before treatments were recorded, is `unknown`. It is issued,
-  paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards, and
-  `avoucher.treatment.approve` with `apply_to_unknown=true` classifies those of the rule's entity issued from its first
+  paid with and refunded as usual. `avoucher.giftcards` with `review=true` lists these cards. An
+  approved proposal, or a rule added with the choice to apply it to cards not decided yet, classifies those of the rule's entity issued from its first
   day on for which it is the rule in force, as for a card issued now: a more specific rule keeps its cards, even one
-  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`).
+  that leaves them `unknown` (an older card has no SKU recorded and matches only a rule for `*`). A card issued at the
+  same moment is not missed: issuing waits until the approval is saved, then takes the new rule.
 - **No global tax assumption.** The treatments are the EU VAT notions. For a shop outside the EU, or a card the
   accountant cannot place, leave it `unknown` or use the treatment the accountant names. aVoucher derives no rate, tax
   code or country from a treatment.
@@ -81,7 +83,7 @@ instead of writing another one. A change rolled back leaves no movement.
 | `redemption` | The card paid (part of) an order; `partial` when a balance is left | − amount paid | `redemption:<redemption id>` |
 | `restoration` | A payment went back onto the card (cancelled order, `OrderRefunds`) | + amount credited | `credit:<credit id>` |
 | `refund` | The order that sold the card was refunded and the unused card voided (`GiftCardVoids`) | − what it owed | `refund:<card id>` |
-| `void` | A manager voided the card (`avoucher.giftcard.void`) | − what it owed | `void:<card id>` |
+| `void` | A person voided the card (there is [no page](mcp.md) for it yet; agents no longer may) | − what it owed | `void:<card id>` |
 | `expiry` | What an expired card still owed was released, by a person or automatically ([Expired cards](#expired-cards)), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
 | `opening` | First movement of a card issued before movements were recorded: what it owed then | + balance | `opening:<card id>` |
 | `reinstatement` | An expired card is used again (its expiry was extended by hand): what the expiry released is owed again | + released amount | `reinstatement:<card id>:<last movement>` |
@@ -118,12 +120,12 @@ who releases it:
 - **The list.** The [manager page](gift-cards.md#the-manager-page), `avoucher.giftcards` with `expired=true` ([AI agents](mcp.md)), or `php artisan avoucher:giftcards:expiry`
   with the setting `manual`, lists every expired card that still owes money with its id, `****-last4`, the amount and
   the expiry day. The amount is what the card owes, which can differ from its balance.
-- **Releasing one card.** *Release* on the manager page (permission `afina_manage`), `avoucher.giftcard.release` (the same
-  permission; a [destructive tool](mcp.md), off until eMCP allows those), or on the server
-  `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. All show the card, the amount and the
-  expiry day first and release only after a confirmation; the command releases nothing without someone to answer. The page
-  requires a reason, the tool and the command take one if given. A card extended, voided or released meanwhile, or one that owes another amount or expired on
-  another day than the confirmed ones, is refused and nothing is written.
+- **Releasing one card.** Only a person releases: *Release* on the manager page (permission `afina_manage`), or on the
+  server `php artisan avoucher:giftcards:expiry --release=<card id> --actor=<who>`. An AI agent is
+  [always refused](mcp.md). Both show the card, the amount and the expiry day first and release only after a
+  confirmation; the command releases nothing without someone to answer. The page requires a reason, the command takes one
+  if given. A card extended, voided or released meanwhile, or one that owes another amount or expired on another day than
+  the confirmed ones, is refused and nothing is written.
 - **What is written.** The same `expiry` movement for both settings, once, dated at the expiry; a person's release has
   that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended
   card that pays again owes the amount again (`reinstatement`).

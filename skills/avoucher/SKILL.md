@@ -30,7 +30,7 @@ Only a public promo code the owner chose (such as `SUMMER10`) is shown.
 ## When to Use
 
 Use when the owner says a customer did not get the gift card email, asks what is
-left on a card, wants a card of a refunded order voided, or wants to start, check
+left on a card, or wants to start, check
 or end a promo code campaign.
 
 Do NOT use for editing orders or prices (sCommerce), for refunding money paid by
@@ -43,8 +43,7 @@ balance, or to find out a full code: there is no tool for that, by design.
   missing, or the manager lacks `afina_view`.
 - aVoucher uses aFina's permissions: reading needs `afina_view` and the
   `mcp:read` / `mcp:call` scopes. Changes need `afina_manage`, eMCP write tools
-  enabled and `mcp:write`; `avoucher.giftcard.void` and
-  `avoucher.giftcard.release` also destructive tools and `mcp:destructive`.
+  enabled and `mcp:write`.
 
 ## Instructions
 
@@ -54,30 +53,30 @@ balance, or to find out a full code: there is no tool for that, by design.
    `last4`. Check `status`, `usable`, `balance` and `mailed`, and the `journal`
    (issued, mailed, resent, redeemed, credited, voided).
 3. **Every change needs `reason`**: the owner's words, kept in the journal with
-   the manager (`mcp:<id>`). Only `avoucher.giftcard.release` takes it as optional:
-   leave it out when the owner gave none.
+   the manager (`mcp:<id>`).
 4. **Resend, do not reissue.** `avoucher.giftcard.resend` emails the same codes to
    the buyer or the recipient named at checkout. It never takes another address;
    if the email address was wrong, the owner corrects it in the order or in the
    recipient data.
-5. **Voiding is final.** `avoucher.giftcard.void` voids one unused card only. Say
-   which card (`****-WP4C`, order) and that the code stops working for good, wait
-   for the owner's explicit yes, then call with `confirm=true`. A partly spent card
-   is refused: the owner settles it by hand.
+5. **Voiding is for people only.** `avoucher.giftcard.void` always refuses you,
+   even after the owner's yes: do not try it. A person must do it and there is no
+   page for it yet. Tell the owner which card (`****-WP4C`, order) it concerns and
+   that it stays as it is.
 6. **Treatments are the owner's decision.** Never choose single-purpose,
    multi-purpose, promotional or customer credit yourself. List cards waiting for
    one with `avoucher.giftcards` `{"review": true}`, ask the owner (or their
-   accountant), then record exactly what they said with
-   `avoucher.treatment.approve` (a rule from a day on) or
-   `avoucher.giftcard.classify` (one card). Changing a decided treatment needs the
-   owner's yes and `confirm=true`.
-7. **Expired cards are released only on the owner's word.** List those that still owe
-   money with `avoucher.giftcards` `{"expired": true}`. Call `avoucher.giftcard.release`
-   without `confirm` first, tell the owner the card, amount and expiry day it answers,
-   and that it cannot be undone. After an explicit yes call it with `confirm=true` and
-   that `amount_minor` and `expired_on`. Never release a list in one go on a general yes, and never say
-   that the amount is income: that is the accountant's call. If the tool is not
-   allowed, the owner can release the card in the manager: aFina module, tab Gift cards.
+   accountant), then propose the rule with `avoucher.treatment.propose`, with the
+   reason in their words. A proposal changes nothing: tell the owner to approve or
+   decline it in the manager (aFina module, tab Gift cards) and how many cards it
+   would classify now (`unknown_cards`). `avoucher.treatment.approve` and
+   `avoucher.giftcard.classify` always refuse you, even after the owner's yes: do
+   not try them. One card alone waits for a person. If a person declined a rule, do
+   not propose it again; `avoucher.treatments` `{"proposals": true}` shows what was decided and why.
+7. **Expired cards are released by a person only.** List those that still owe money
+   with `avoucher.giftcards` `{"expired": true}`, tell the owner the card, amount and
+   expiry day, and that a person releases it in the manager: aFina module, tab Gift
+   cards. `avoucher.giftcard.release` always refuses you: do not try it. Never say
+   that the amount is income: that is the accountant's call.
 8. **Promotions:** confirm the rule with the owner before `avoucher.promo.create`
    (percent or amount with currency, limits, dates). A public code is echoed back;
    single-use codes (`generate`) are written to the file named in the answer.
@@ -115,11 +114,12 @@ balance, or to find out a full code: there is no tool for that, by design.
 | `avoucher.giftcard.resend` | write | `order`*, `source`, `reason`* |
 | `avoucher.promo.create` | write | `name`*, `percent` or `amount` + `currency`, `min_subtotal`, `skus`, `categories`, `max_uses`, `max_uses_per_customer`, `starts`, `ends`, `stackable`, `shipping`, `code`, `generate`, `reason`* |
 | `avoucher.promo.disable` | write | `promotion`*, `reason`* |
-| `avoucher.giftcard.void` | destructive | `card`* (id from `avoucher.giftcards`), `reason`*, `confirm`* |
-| `avoucher.treatments` | read | `entity`, `page` |
-| `avoucher.treatment.approve` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `apply_to_unknown`, `reason`* |
-| `avoucher.giftcard.classify` | write | `card`*, `treatment`*, `from`, `confirm` (to change a decided one), `reason`* |
-| `avoucher.giftcard.release` | destructive | `card`*, `confirm`, `amount_minor` and `expired_on` (both with `confirm`), `reason` |
+| `avoucher.giftcard.void` | destructive | people only: always refuses an agent |
+| `avoucher.treatments` | read | `entity`, `proposals` (the proposed rules instead), `page` |
+| `avoucher.treatment.propose` | write | `treatment`*, `from`* (YYYY-MM-DD), `sku` (`*`, exact or `GIFT-*`), `entity`, `reason`* |
+| `avoucher.treatment.approve` | write | people only: always refuses an agent |
+| `avoucher.giftcard.classify` | write | people only: always refuses an agent |
+| `avoucher.giftcard.release` | destructive | people only: always refuses an agent |
 
 `*` required.
 
@@ -138,6 +138,6 @@ balance, or to find out a full code: there is no tool for that, by design.
 | HTTP `403` `tool_denied` / `scope_denied` | Write or destructive tools off, or the token lacks the scope | Enable in MCP settings; recreate the token |
 | `invalid` on `last4` | More than the last 4 characters were sent | Send only the last 4 |
 | `avoucher.code_taken` | The public code exists already | Choose another code |
-| `avoucher.conflict` | Already disabled, void or released, a checkout holds the card, or an expired card was extended, expired on another day or owes another amount | Re-read and decide again |
-| `refused` on void | The card is partly spent | The owner settles it by hand |
+| `avoucher.conflict` | Already disabled, or changed meanwhile | Re-read and decide again |
+| `refused` (403) | Approving, classifying, releasing and voiding are for people only | Do not retry; tell the owner what a person has to do |
 | `avoucher.resend_failed` | Mail or order source failed | Try later; check the mail settings |
