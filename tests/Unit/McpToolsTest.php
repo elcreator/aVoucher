@@ -611,6 +611,40 @@ it('counts and classifies a card issued while the approval waited for the issuin
         ->and($first('not exists'))->toBeGreaterThan($lock);
 })->with(['a proposal' => true, 'a rule added by hand' => false]);
 
+it('reads nothing without a lock before the approval holds the rule lock', function (bool $proposed) {
+    $terms = ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(), 'reason' => 'Usable for any goods'];
+    $id = $proposed ? avoucherMcpCall(Tools\TreatmentProposeTool::class, $terms)['data']['proposal']['id'] : null;
+    $connection = DB::connection();
+    $grammar = $connection->getQueryGrammar();
+    // SQLite has no row locks: mark them, to see which reads lock on MySQL or PostgreSQL.
+    $connection->setQueryGrammar(new class ($connection) extends Illuminate\Database\Query\Grammars\SQLiteGrammar {
+        protected function compileLock(Illuminate\Database\Query\Builder $query, $value)
+        {
+            return $value === true ? '/* for update */' : '/* shared */';
+        }
+    });
+    $inside = [];
+    DB::listen(static function ($query) use (&$inside): void {
+        if ($query->connection->transactionLevel() > 0) {
+            $inside[] = $query->sql;
+        }
+    });
+
+    try {
+        $proposed
+            ? avoucherPersonCall('treatmentProposalApprove', ['proposal' => $id, 'cards' => 0, 'reason' => 'Accountant agreed', 'confirm' => true])
+            : avoucherPersonCall('treatmentApprove', $terms + ['apply_to_unknown' => true]);
+    } finally {
+        $connection->setQueryGrammar($grammar);
+    }
+
+    // On repeatable read, a plain read before the lock would fix a snapshot without the cards issued meanwhile.
+    $lock = array_key_first(array_filter($inside, static fn (string $sql): bool => str_contains($sql, 'avoucher_treatment_lock')));
+
+    expect($lock)->toBe($proposed ? 1 : 0)
+        ->and(array_filter(array_slice($inside, 0, $lock + 1), static fn (string $sql): bool => !str_contains($sql, '/* for update */')))->toBe([]);
+})->with(['a proposal' => true, 'a rule added by hand' => false]);
+
 it('leaves a card another manager classified after the unknown-card query alone when applying a rule', function () {
     $raced = avoucherCard(5000);
     $other = avoucherCard(2500);
