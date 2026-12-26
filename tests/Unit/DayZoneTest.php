@@ -377,6 +377,20 @@ it('keeps the window of older promotions and lists those whose time cannot be to
         ->and($out)->toContain('Promotion 1: the time of ends happened twice in Europe/Bratislava')->not->toContain('Promotion 2:');
 });
 
+it('says which of the two moments an unclear promotion time is read as', function (string $zone, string $wall, string $read) {
+    avoucherZone($zone);
+    $promotion = app(PromoRepository::class)->create(['name' => 'Night', 'type' => 'percent', 'percent_bp' => 1000], 'test');
+    avoucherOldRow('avoucher_promotions', (int) $promotion->id, ['starts_at' => $wall]);
+    avoucherZoneMigration()->up();
+    [, $out] = avoucherZoneRun(new PromoStatsCommand(), []);
+
+    expect(PromoWindow::starts(DB::table('avoucher_promotions')->first())->toIso8601String())->toBe($read)
+        ->and(preg_replace('/\s+/', ' ', $out))->toContain("happened twice in {$zone} as the clocks went back; read as starts {$read}.");
+})->with([
+    'the second' => ['Europe/Bratislava', '2026-10-25 02:30:00', '2026-10-25T02:30:00+01:00'],
+    'the first' => ['America/New_York', '2026-11-01 01:30:00', '2026-11-01T01:30:00-04:00'],
+]);
+
 it('follows a promotion window changed by hand in the older column', function () {
     avoucherZone('America/New_York');
     $row = app(PromoRepository::class)->create(['name' => 'Moved', 'type' => 'percent', 'percent_bp' => 1000, 'ends_at' => Carbon::parse('2026-12-01')], 'test');

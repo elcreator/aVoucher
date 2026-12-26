@@ -40,8 +40,9 @@ class PromoStatsCommand extends Command
 
         foreach ($rows as $row) {
             if ($row['unclear'] !== []) {
-                $this->warn(sprintf('Promotion %d: the time of %s happened twice in %s as the clocks went back; the first one counts. Check it.',
-                    $row['id'], implode(' and ', $row['unclear']), $row['day_zone']));
+                $this->warn(sprintf('Promotion %d: the time of %s happened twice in %s as the clocks went back; read as %s. Check it.',
+                    $row['id'], implode(' and ', $row['unclear']), $row['day_zone'],
+                    implode(' and ', array_map(static fn (string $name) => $name . ' ' . $row[$name . '_at'], $row['unclear']))));
             }
         }
 
