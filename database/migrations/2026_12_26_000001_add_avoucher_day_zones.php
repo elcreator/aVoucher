@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Schema;
  * were written in (`day_zone`). Rows from before get the present `site_timezone`, marked `assumed`.
  *
  * A code not expired yet becomes valid to the end of its day; an expired one keeps the time it expired at. The older
- * columns stay as they are. A time in the hour repeated in autumn gets no integer: `avoucher:promo:stats` lists such
- * promotions. Every step is checked on its own and a row is done once it has a zone, so a stopped run continues and a
- * second one changes nothing. No-op down().
+ * columns stay as they are. A promotion's time in the hour repeated in autumn gets no integer: `avoucher:promo:stats`
+ * lists such promotions. Every step is checked on its own and a row is done once it has a zone, so a stopped run
+ * continues and a second one changes nothing. No-op down().
  */
 return new class extends Migration {
     private const COLUMNS = ['avoucher_codes' => ['expires'], 'avoucher_promotions' => ['starts', 'ends']];
@@ -37,9 +37,10 @@ return new class extends Migration {
         DB::table('avoucher_codes')->whereNull('day_zone')->select(['id', 'expires_at'])->chunkById(500, function ($rows) use ($zone, $assumed, $now): void {
             foreach ($rows as $row) {
                 $end = SiteZone::dayEnd(substr((string) $row->expires_at, 0, 10), $zone);
-                $moments = SiteZone::moments(substr((string) $row->expires_at, 0, 19), $zone);
-                // Without an integer the end of the day counts, which has passed for an expired code.
-                $ts = $moments !== [] && max($moments) > $now ? $end : (count($moments) === 1 ? $moments[0] : null);
+                // PHP's own reading, as the code was read until now, also in the hour repeated or skipped by the clocks:
+                // another one, or none, could make a code that has expired today usable again.
+                $at = (new \DateTimeImmutable(substr((string) $row->expires_at, 0, 19), new \DateTimeZone($zone)))->getTimestamp();
+                $ts = $at > $now ? $end : $at;
                 DB::table('avoucher_codes')->where('id', $row->id)->whereNull('day_zone')->update(['expires_ts' => $ts] + $assumed);
             }
         });

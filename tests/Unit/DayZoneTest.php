@@ -162,7 +162,7 @@ it('gives cards not expired yet the end of their day, and leaves expired ones as
     $rows = DB::table('avoucher_codes')->orderBy('id')->get();
     $at = static fn (string $time) => Carbon::parse($time)->getTimestamp();
 
-    expect($rows->pluck('expires_ts')->all())->toBe([$at('2026-12-26 15:00:00'), $at('2026-12-26 23:59:59'), $at('2027-12-25 23:59:59'), null, null])
+    expect($rows->pluck('expires_ts')->all())->toBe([$at('2026-12-26 15:00:00'), $at('2026-12-26 23:59:59'), $at('2027-12-25 23:59:59'), $at('2026-10-25T02:30:00+01:00'), null])
         ->and($rows->pluck('expires_at')->all())->toBe(['2026-12-26 15:00:00.000', '2026-12-26 17:00:00.000', '2027-12-25 15:00:00.000', '2026-10-25 02:30:00.000', null])
         ->and($rows->pluck('day_zone')->unique()->all())->toBe(['Europe/Bratislava'])
         ->and($rows->pluck('day_zone_from')->unique()->all())->toBe(['assumed'])
@@ -175,6 +175,28 @@ it('gives cards not expired yet the end of their day, and leaves expired ones as
     avoucherZoneMigration()->up();
     expect(DB::table('avoucher_codes')->orderBy('id')->get()->all())->toEqual($rows->all());
 });
+
+it('leaves a card expired that expired in an hour the clocks repeat or skip', function (string $zone, string $expires, string $now, string $expired) {
+    avoucherZone($zone);
+    // Carbon's fixed clock cannot stand in the second of two equal hours of PHP's own zone.
+    date_default_timezone_set('UTC');
+    Carbon::setTestNow(Carbon::parse($now)->utc());
+    $id = avoucherCard()['id'];
+    avoucherOldRow('avoucher_codes', $id, ['expires_at' => $expires]);
+
+    avoucherZoneMigration()->up();
+    $card = avoucherCardOf($id);
+
+    expect((int) $card->expires_ts)->toBe(Carbon::parse($expired)->getTimestamp())
+        ->and(CodeRepository::usable($card))->toBeFalse()
+        ->and(app(GiftCardRepository::class)->countExpiredOwing(null))->toBe(1);
+})->with([
+    // PHP reads the later of the two times in Bratislava, the earlier one in New York.
+    'Bratislava, after both times' => ['Europe/Bratislava', '2026-10-25 02:30:00.000', '2026-10-25T12:00:00+01:00', '2026-10-25T02:30:00+01:00'],
+    'New York, after both times' => ['America/New_York', '2026-11-01 01:30:00.000', '2026-11-01T12:00:00-05:00', '2026-11-01T01:30:00-04:00'],
+    'New York, between the two times' => ['America/New_York', '2026-11-01 01:30:00.000', '2026-11-01T01:15:00-05:00', '2026-11-01T01:30:00-04:00'],
+    'Bratislava, skipped in spring' => ['Europe/Bratislava', '2026-03-29 02:30:00.000', '2026-03-29T12:00:00+02:00', '2026-03-29T03:30:00+02:00'],
+]);
 
 it('continues a migration that stopped halfway', function () {
     avoucherZone('America/New_York');
