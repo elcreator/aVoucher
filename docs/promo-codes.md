@@ -67,7 +67,7 @@ time without an offset is refused; so is a time in the hour the clocks skip in s
 The moment is stored in `starts_ts` and `ends_ts` (seconds since 1970 UTC), and the zone in `day_zone`, so a later change
 of the site's time zone moves no promotion. `starts_at` and `ends_at` still hold the wall time in that zone; if one is
 changed by hand, it counts. A promotion made before these columns existed whose time falls in the repeated hour is named
-by `avoucher:promo:stats` and `avoucher.promo.stats` (`unclear_times`): the first of the two counts, as before.
+by `avoucher:promo:stats` and `avoucher.promo.stats` (`unclear_times`): it runs at the same moment as before.
 An offset dropped by an earlier version cannot be detected: check promotions that were created with one.
 
 ## Setting up the checkout

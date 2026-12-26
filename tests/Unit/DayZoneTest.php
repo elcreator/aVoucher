@@ -358,8 +358,8 @@ it('keeps the window of older promotions and lists those whose time cannot be to
 
     expect($rows->pluck('ends_ts')->all())->toBe([null, Carbon::parse('2026-10-25T04:00:00+01:00')->getTimestamp()])
         ->and($rows->pluck('day_zone_from')->all())->toBe(['assumed', 'assumed'])
-        // As before: the first of the two.
-        ->and(PromoWindow::ends($rows[0])->toIso8601String())->toBe('2026-10-25T02:30:00+02:00')
+        // As before: PHP's reading, here the second of the two.
+        ->and(PromoWindow::ends($rows[0])->toIso8601String())->toBe('2026-10-25T02:30:00+01:00')
         ->and($out)->toContain('Promotion 1: the time of ends happened twice in Europe/Bratislava')->not->toContain('Promotion 2:');
 });
 

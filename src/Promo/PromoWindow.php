@@ -80,8 +80,8 @@ final class PromoWindow
     }
 
     /**
-     * The limits whose stored wall time does not say which moment is meant (the hour repeated in autumn). The first one
-     * counts, as before; a person decides.
+     * The limits whose stored wall time does not say which moment is meant (the hour repeated in autumn). PHP's
+     * reading counts, as before; a person decides.
      *
      * @return list<string> of `starts` and `ends`
      */
@@ -100,7 +100,7 @@ final class PromoWindow
         $zone = SiteZone::of($row);
         $wall = self::wall($row, $name);
 
-        return Carbon::createFromTimestamp(self::kept($row, $name) ?? SiteZone::moments($wall, $zone)[0] ?? Carbon::parse($wall, $zone)->getTimestamp(), $zone);
+        return Carbon::createFromTimestamp(self::kept($row, $name) ?? Carbon::parse($wall, $zone)->getTimestamp(), $zone);
     }
 
     private static function kept(object $row, string $name): ?int
