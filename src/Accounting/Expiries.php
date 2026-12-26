@@ -5,16 +5,18 @@ namespace Elcreator\aVoucher\Accounting;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Elcreator\aFina\Events\Money;
+use Elcreator\aVoucher\Codes\CodeExpiry;
 use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeStatus;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Releases what an expired card still owes with an `expiry` movement dated at the expiry: one card
+ * Releases what an expired card still owes with an `expiry` movement dated at the end of its last day: one card
  * at a time by a person (`manual`, the default), or every such card by the scheduled sweep
  * (`automatic`). The card keeps its balance either way: whether the holder may still spend it, and
  * how the expired amount is booked, follows local rules and the accountant (see docs/accounting.md).
@@ -50,8 +52,7 @@ final class Expiries
         $last = DB::table('avoucher_liability_movements as m')->select('m.liability_minor')->whereColumn('m.code_id', 'c.id')->orderByDesc('m.id')->limit(1);
         $moved = DB::table('avoucher_liability_movements as n')->whereColumn('n.code_id', 'c.id');
 
-        return $query->where('c.type', CodeType::GIFT_CARD)->where('c.status', CodeStatus::ACTIVE)
-            ->whereNotNull('c.expires_at')->where('c.expires_at', '<=', $now ?? Carbon::now())
+        return CodeExpiry::wherePassed($query->where('c.type', CodeType::GIFT_CARD)->where('c.status', CodeStatus::ACTIVE), $now)
             ->where(static fn ($q) => $q->where(static fn ($q) => $q->whereNotExists($moved)->where('g.balance_minor', '>', 0))
                 ->orWhere($last, '>', 0));
     }
@@ -157,7 +158,7 @@ final class Expiries
         $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $code->id)->max('id');
 
         return $this->liabilities->release((int) $code->id, Movement::EXPIRY, 'expiry:' . $code->uuid . ':' . $last, (int) $card->balance_minor,
-            $actor, Carbon::parse($code->expires_at));
+            $actor, CodeExpiry::until($code), dayZone: SiteZone::of($code));
     }
 
     private function codeId(string $cardUuid): int
@@ -170,13 +171,13 @@ final class Expiries
 
     private static function expired(object $code, CarbonInterface $now): bool
     {
-        return $code->status === CodeStatus::ACTIVE && $code->expires_at !== null && Carbon::parse($code->expires_at)->lessThanOrEqualTo($now);
+        return $code->status === CodeStatus::ACTIVE && CodeExpiry::passed($code, $now);
     }
 
-    /** The expiry day in the site's time zone, as a release confirms it. */
+    /** The day printed on the card, as a release confirms it. */
     public static function expiredOn(object $code): string
     {
-        return Carbon::parse($code->expires_at)->toDateString();
+        return (string) CodeExpiry::day($code);
     }
 
     private static function check(object $code, int $owed): void

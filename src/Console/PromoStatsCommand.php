@@ -38,6 +38,14 @@ class PromoStatsCommand extends Command
             ($row['starts_at'] ?? '…') . ' - ' . ($row['ends_at'] ?? '…'),
         ], $rows));
 
+        foreach ($rows as $row) {
+            if ($row['unclear'] !== []) {
+                $this->warn(sprintf('Promotion %d: the time of %s happened twice in %s as the clocks went back; read as %s. Check it.',
+                    $row['id'], implode(' and ', $row['unclear']), $row['day_zone'],
+                    implode(' and ', array_map(static fn (string $name) => $name . ' ' . $row[$name . '_at'], $row['unclear']))));
+            }
+        }
+
         return self::SUCCESS;
     }
 }

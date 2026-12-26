@@ -190,6 +190,20 @@ it('resends the same codes to the buyer and records the manager and reason', fun
         ->and(avoucherMcpError('giftcardResend', ['order' => '901', 'reason' => 'x'])->error)->toBe('not_found');
 });
 
+it('converts the offset of a promotion time, and says when a time had none', function () {
+    AvoucherTestCore::$config['site_timezone'] = 'Europe/Bratislava';
+    $create = static fn (array $times) => avoucherMcpCall(Tools\PromoCreateTool::class, $times + ['name' => 'Winter', 'percent' => '15', 'reason' => 'campaign']);
+    $exact = $create(['starts' => '2026-12-10T00:00:00Z'])['data'];
+    $local = $create(['starts' => '2026-12-10 00:00', 'ends' => '2027-01-01'])['data'];
+
+    expect($exact['promotion'])->toMatchArray(['starts_at' => '2026-12-10T00:00:00.000Z', 'time_zone' => 'Europe/Bratislava'])
+        ->and($exact)->not->toHaveKey('time_note')
+        ->and($local['promotion'])->toMatchArray(['starts_at' => '2026-12-09T23:00:00.000Z', 'ends_at' => '2026-12-31T23:00:00.000Z'])
+        ->and($local['time_note'])->toBe('No offset was given for starts and ends: read as the site\'s time, Europe/Bratislava.')
+        ->and($create(['starts' => '2026-10-25 02:30'])['json'])->toContain('happens twice')
+        ->and($create(['starts' => 'soonish'])['json'])->toContain('is not a date and time');
+});
+
 it('creates a promotion with a public code it echoes and generated codes it never shows', function () {
     $result = avoucherMcpCall(Tools\PromoCreateTool::class, ['name' => 'Winter', 'percent' => '15', 'code' => 'winter15', 'generate' => 3,
         'max_uses' => 100, 'skus' => ['mug-1'], 'starts' => '2099-12-10 00:00', 'ends' => '2100-01-10 00:00', 'reason' => 'start the winter campaign']);

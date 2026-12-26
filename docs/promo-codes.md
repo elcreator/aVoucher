@@ -25,7 +25,7 @@ Each promotion records its `issuer` (`shop` today), like gift cards, so a future
 | Minimum order value | `min_subtotal_minor` (in `currency`) | The goods subtotal: product lines without gift cards, deposits and shipping. |
 | Product scope | `skus`, `category_ids` | Empty means every product. A line is in scope when its variant or product SKU is listed, or the product is in a listed sCommerce category or one of its subcategories. |
 | Usage limits | `max_uses`, `max_uses_per_customer` | Counted per paid order (see below). |
-| Validity window | `starts_at`, `ends_at` | `ends_at` is exclusive. |
+| Validity window | `starts_at`, `ends_at` | `ends_at` is exclusive. Exact moments, see [Times](#times). |
 | Stacking | `stackable` | One promo per order by default. Only stackable promotions combine, up to `promo.max_codes` (3), and never two codes of the same promotion. |
 | Shipping | `include_shipping` | Off by default: shipping is not discounted. |
 
@@ -56,6 +56,19 @@ php artisan avoucher:promo:disable 2 --reason="ended early"
 - `stats` shows paid uses, open reservations, limits, the discount given per currency and the uses by test orders.
   Generated codes are never shown, only their number.
 - `disable` refuses the promotion's codes from then on. Orders placed with it keep their discount.
+
+### Times
+
+`--starts` and `--ends` (`starts` and `ends` of `avoucher.promo.create`) take a time with an offset, such as
+`2026-12-10T00:00:00Z`, which means that moment on any site. A time without one is read in the site's time zone, the
+Evolution CMS setting `site_timezone`, and the answer says so. In the hour that happens twice when the clocks go back, a
+time without an offset is refused, also when it names a zone such as `Europe/Bratislava`; so is a time in the hour the clocks skip in spring, which does not exist.
+
+The moment is stored in `starts_ts` and `ends_ts` (seconds since 1970 UTC), and the zone in `day_zone`, so a later change
+of the site's time zone moves no promotion. `starts_at` and `ends_at` still hold the wall time in that zone; if one is
+changed by hand, it counts. A promotion made before these columns existed whose time falls in the repeated hour is named
+by `avoucher:promo:stats` and `avoucher.promo.stats` (`unclear_times`), with the moment it is read as: the same one as before.
+An offset dropped by an earlier version cannot be detected: check promotions that were created with one.
 
 ## Setting up the checkout
 

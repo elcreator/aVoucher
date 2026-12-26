@@ -250,7 +250,8 @@ Money paid by gift card goes back onto the card, never out as cash:
   them in, so a refund and a payment of the same order queue instead of deadlocking. A caller of `creditBack()` whose
   ledger callback writes to the order locks the order row first, in a transaction around the call.
 - **Expired or voided card.** The card keeps its expiry and status. Extend or reissue the card by hand if the customer
-  should be able to spend the credit.
+  should be able to spend the credit. To extend it, set
+  `avoucher_codes.expires_at` to a later day: the card is then valid to the end of that day in its time zone.
 
 Voiding the unused cards of a refunded order (the order that **sold** the cards) also waits for that refund event.
 `GiftCardVoids::voidUnused()` is its extension point. It voids cards that are still unspent and keeps partly spent ones

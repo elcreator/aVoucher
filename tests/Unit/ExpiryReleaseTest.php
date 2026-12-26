@@ -142,7 +142,7 @@ it('writes the movement of the automatic release, dated at the expiry, with the 
         ->and((int) $movement->amount_minor)->toBe(-5000)
         ->and((int) $movement->liability_minor)->toBe(0)
         ->and($movement->actor)->toBe('mcp:5')
-        ->and((string) $movement->occurred_at)->toStartWith('2026-12-01 09:00:00')
+        ->and((string) $movement->occurred_at)->toStartWith('2026-12-01 23:59:59')
         ->and($movement->reference)->toBe('expiry:' . $card['uuid'] . ':0')
         ->and($opening)->toBeGreaterThan(0)
         ->and((int) avoucherCardRow($card['id'])->balance_minor)->toBe(5000)

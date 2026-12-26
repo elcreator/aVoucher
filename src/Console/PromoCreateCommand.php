@@ -2,10 +2,10 @@
 
 namespace Elcreator\aVoucher\Console;
 
-use Carbon\Carbon;
 use Elcreator\aFina\Events\Money;
 use Elcreator\aVoucher\Promo\PromoRepository;
 use Elcreator\aVoucher\Promo\PromoRule;
+use Elcreator\aVoucher\Promo\PromoWindow;
 use Illuminate\Console\Command;
 
 /** Creates a promotion (the discount rule), optionally with a public code such as SUMMER10. */
@@ -22,8 +22,8 @@ class PromoCreateCommand extends Command
         {--categories= : Only products in these sCommerce category ids or their subcategories, comma-separated}
         {--max-uses= : Paid orders in total}
         {--max-uses-per-customer= : Paid orders per customer}
-        {--starts= : Valid from, e.g. "2026-12-10 00:00"}
-        {--ends= : Valid until (exclusive)}
+        {--starts= : Valid from, e.g. "2026-12-10 00:00" in the site time zone, or with an offset}
+        {--ends= : Valid until (exclusive), written the same way}
         {--stackable : May be combined with other stackable codes on one order}
         {--shipping : Also discounts shipping}
         {--actor=console : Who created it (recorded in the journal)}';
@@ -58,8 +58,8 @@ class PromoCreateCommand extends Command
                 'category_ids' => array_map('intval', $this->list('categories')),
                 'max_uses' => $this->text('max-uses') === null ? null : (int) $this->text('max-uses'),
                 'max_uses_per_customer' => $this->text('max-uses-per-customer') === null ? null : (int) $this->text('max-uses-per-customer'),
-                'starts_at' => $this->text('starts') === null ? null : Carbon::parse((string) $this->text('starts')),
-                'ends_at' => $this->text('ends') === null ? null : Carbon::parse((string) $this->text('ends')),
+                'starts_at' => $this->text('starts') === null ? null : PromoWindow::read((string) $this->text('starts')),
+                'ends_at' => $this->text('ends') === null ? null : PromoWindow::read((string) $this->text('ends')),
                 'stackable' => (bool) $this->option('stackable'),
                 'include_shipping' => (bool) $this->option('shipping'),
             ], (string) $this->option('actor'));
@@ -77,6 +77,10 @@ class PromoCreateCommand extends Command
 
         $this->info(sprintf('[avoucher:promo:create] promotion %d "%s" (%s)%s.', $promotion->id, $promotion->name, PromoRule::fromRow($promotion)->offer(),
             $code === null ? '; add codes with avoucher:promo:generate' : ' with the code ' . strtoupper(trim($code))));
+
+        if (($note = PromoWindow::note($this->text('starts'), $this->text('ends'))) !== null) {
+            $this->line($note);
+        }
 
         return self::SUCCESS;
     }

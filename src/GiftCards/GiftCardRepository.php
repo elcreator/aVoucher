@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 final class GiftCardRepository
 {
     private const COLUMNS = [
-        'c.id', 'c.uuid', 'c.issuer', 'c.environment', 'c.status', 'c.code_cipher', 'c.code_last4', 'c.expires_at', 'c.created_at',
+        'c.id', 'c.uuid', 'c.issuer', 'c.environment', 'c.status', 'c.code_cipher', 'c.code_last4', 'c.expires_at', 'c.expires_ts', 'c.day_zone', 'c.created_at',
         'g.amount_minor', 'g.currency', 'g.balance_minor', 'g.order_source', 'g.order_local_id', 'g.line_key', 'g.unit_index',
         'g.customer_id', 'g.mailed_at', 'g.held_minor',
     ];

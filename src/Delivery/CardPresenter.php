@@ -2,8 +2,8 @@
 
 namespace Elcreator\aVoucher\Delivery;
 
-use Carbon\Carbon;
 use Elcreator\aFina\Events\Money;
+use Elcreator\aVoucher\Codes\CodeExpiry;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeVault;
 
@@ -55,7 +55,7 @@ final class CardPresenter
             'amount_text' => self::money((int) $row->amount_minor, $currency),
             'balance_text' => self::money((int) $row->balance_minor, $currency),
             'status' => (string) $row->status,
-            'expires_at' => $row->expires_at === null ? null : Carbon::parse($row->expires_at)->toDateString(),
+            'expires_at' => CodeExpiry::day($row),
             'test' => $row->environment !== CodeRepository::LIVE,
         ];
     }

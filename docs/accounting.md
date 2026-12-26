@@ -109,6 +109,10 @@ instead of writing another one. A change rolled back leaves no movement.
 
 ### Expired cards
 
+A card is valid to the end of the day printed on it, in the time zone kept with the card (`day_zone`: the site's when it
+was issued). `expires_ts` is the last second of that day. The checkout, the list below and the release use the same limit.
+A later change of the site's time zone changes no card. Cards that had expired before this rule keep the time they expired at.
+
 An expired card keeps its liability until it is released. `accounting.expiry_release` (`AVOUCHER_EXPIRY_RELEASE`) says
 who releases it:
 
@@ -126,7 +130,9 @@ who releases it:
   confirmation; the command releases nothing without someone to answer. The page requires a reason, the command takes one
   if given. A card extended, voided or released meanwhile, or one that owes another amount or expired on another day than
   the confirmed ones, is refused and nothing is written.
-- **What is written.** The same `expiry` movement for both settings, once, dated at the expiry; a person's release has
+- **What is written.** The same `expiry` movement for both settings, once, dated at the last second the card was valid, so on the printed day in the card's time zone
+  (kept with the movement as `occurred_ts` and `day_zone`), also after the site's time zone changed. Its `occurred_at` carries the
+  offset of that zone: take the day from its date as written, not after converting it to another zone. A person's release has
   that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended
   card that pays again owes the amount again (`reinstatement`).
 - **What is not touched.** The holder's balance, by either setting. Movements released before the setting changed stay.
