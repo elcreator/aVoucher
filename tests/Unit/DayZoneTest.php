@@ -307,6 +307,40 @@ it('asks for the offset of a time that happens twice, and keeps the one given', 
         ->and(PromoWindow::unclear($row))->toBe([]);
 });
 
+it('refuses a promotion time the clocks skip', function (string $zone, string $text, string $next) {
+    avoucherZone($zone);
+    Carbon::setTestNow('2026-03-28 12:00:00');
+
+    foreach (['--starts', '--ends'] as $option) {
+        [$status, $out] = avoucherZoneRun(new PromoCreateCommand(), ['name' => 'Spring', '--percent' => '10', $option => $text]);
+        expect($status)->toBe(1)
+            ->and(preg_replace('/\s+/', ' ', $out))->toContain("does not exist in {$zone}")->toContain($next)
+            ->and(DB::table('avoucher_promotions')->count())->toBe(0);
+    }
+})->with([
+    'Bratislava' => ['Europe/Bratislava', '2026-03-29 02:30', '2026-03-29 03:30'],
+    'Bratislava, first skipped second' => ['Europe/Bratislava', '2026-03-29T02:00:00', '2026-03-29 03:00'],
+    'Bratislava, named in the text' => ['Europe/Bratislava', '2026-03-29 02:30 Europe/Bratislava', '2026-03-29 03:30'],
+    'Bratislava, tomorrow' => ['Europe/Bratislava', 'tomorrow 02:30', '2026-03-29 03:30'],
+    'New York' => ['America/New_York', '2026-03-08 2:30am', '2026-03-08 03:30'],
+    'Cairo, at midnight' => ['Africa/Cairo', '2026-04-24 00:00', '2026-04-24 01:00'],
+]);
+
+it('takes every promotion time that exists', function (string $zone, string $text, string $moment) {
+    avoucherZone($zone);
+    Carbon::setTestNow('2026-03-28 12:00:00');
+    expect(PromoWindow::read($text)->getTimestamp())->toBe(Carbon::parse($moment)->getTimestamp());
+})->with([
+    'before the change' => ['Europe/Bratislava', '2026-03-29 01:59:59', '2026-03-29T00:59:59Z'],
+    'after the change' => ['Europe/Bratislava', '2026-03-29 03:00', '2026-03-29T01:00:00Z'],
+    'with an offset' => ['Europe/Bratislava', '2026-03-29T02:30:00+01:00', '2026-03-29T01:30:00Z'],
+    'UTC' => ['Europe/Bratislava', '2026-03-29T02:30:00Z', '2026-03-29T02:30:00Z'],
+    'seconds since 1970' => ['Europe/Bratislava', '@1774751400', '2026-03-29T02:30:00Z'],
+    'the midnight that ends the day' => ['Europe/Bratislava', '2026-03-29 24:00', '2026-03-29T22:00:00Z'],
+    'an hour later, across the change' => ['Europe/Bratislava', '2026-03-29 01:30 +1 hour', '2026-03-29T01:30:00Z'],
+    'a day alone whose midnight is skipped' => ['Africa/Cairo', '2026-04-24', '2026-04-23T22:00:00Z'],
+]);
+
 it('keeps the window of older promotions and lists those whose time cannot be told', function () {
     avoucherZone('Europe/Bratislava');
     $promos = app(PromoRepository::class);

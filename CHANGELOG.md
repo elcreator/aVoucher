@@ -7,8 +7,8 @@
   that day in the card's time zone, also after the site's time zone changed; it keeps both as `occurred_ts` and `day_zone`.
   Movements recorded before keep their date and their `payload_hash`.
 - Fixed: a promotion's start and end given with an offset keep the moment they name; the offset was dropped before.
-  Without an offset they are the site's time, and the answer says so. **Check promotions created earlier with an offset:
-  they run by its wall time, and that cannot be detected.**
+  Without an offset they are the site's time, and the answer says so; a time the clocks skip in spring is
+  refused. **Check promotions created earlier with an offset: they run by its wall time, and that cannot be detected.**
 - Added: `expires_ts`, `starts_ts` and `ends_ts` (seconds since 1970 UTC) with the time zone they belong to (`day_zone`),
   so a change of `site_timezone` moves no card and no promotion. The older columns are still written. **Upgrade note: stop
   the workers, update, run the migrations, start the workers.** Existing rows get the present `site_timezone`, marked

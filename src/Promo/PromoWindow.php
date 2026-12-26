@@ -15,7 +15,7 @@ final class PromoWindow
     /**
      * A time a person typed. One without an offset is the site's time.
      *
-     * @throws \InvalidArgumentException when it is no time, or one that happens twice
+     * @throws \InvalidArgumentException when it is no time, or one that happens twice or never
      */
     public static function read(string $text): Carbon
     {
@@ -25,6 +25,10 @@ final class PromoWindow
             $at = Carbon::parse($text, $zone);
         } catch (\Throwable) {
             throw new \InvalidArgumentException("\"{$text}\" is not a date and time, such as 2026-12-10 00:00.");
+        }
+
+        if (self::skipped($text, $at)) {
+            throw new \InvalidArgumentException("\"{$text}\" does not exist in {$at->getTimezone()->getName()}, as the clocks go forward; give a time that does, such as {$at->format('Y-m-d H:i')}.");
         }
 
         if (!self::hasOffset($text) && count(SiteZone::moments($at->format('Y-m-d H:i:s'), $zone)) > 1) {
@@ -109,6 +113,20 @@ final class PromoWindow
     private static function wall(object $row, string $name): string
     {
         return substr((string) $row->{$name . '_at'}, 0, 19);
+    }
+
+    /**
+     * Whether the time of day in the text is one the clocks skip: it was then read as a later one. A day alone starts at
+     * its first moment, and hours added to a time may cross the change.
+     */
+    private static function skipped(string $text, Carbon $at): bool
+    {
+        $typed = date_parse($text);
+        $added = $typed['relative'] ?? [];
+
+        // Hour 24 is the next midnight.
+        return $typed['hour'] !== false && ($added['hour'] ?? 0) === 0 && ($added['minute'] ?? 0) === 0 && ($added['second'] ?? 0) === 0
+            && sprintf('%02d:%02d', $typed['hour'] % 24, $typed['minute']) !== $at->format('H:i');
     }
 
     /** Whether the text fixes the moment by itself: it then means the same in any zone. */

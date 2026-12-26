@@ -62,7 +62,7 @@ php artisan avoucher:promo:disable 2 --reason="ended early"
 `--starts` and `--ends` (`starts` and `ends` of `avoucher.promo.create`) take a time with an offset, such as
 `2026-12-10T00:00:00Z`, which means that moment on any site. A time without one is read in the site's time zone, the
 Evolution CMS setting `site_timezone`, and the answer says so. In the hour that happens twice when the clocks go back, a
-time without an offset is refused.
+time without an offset is refused; so is a time in the hour the clocks skip in spring, which does not exist.
 
 The moment is stored in `starts_ts` and `ends_ts` (seconds since 1970 UTC), and the zone in `day_zone`, so a later change
 of the site's time zone moves no promotion. `starts_at` and `ends_at` still hold the wall time in that zone; if one is
