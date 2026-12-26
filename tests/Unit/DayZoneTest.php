@@ -309,6 +309,20 @@ it('asks for the offset of a time that happens twice, and keeps the one given', 
         ->and(PromoWindow::unclear($row))->toBe([]);
 });
 
+it('asks for the offset of a time that happens twice in the zone it names', function () {
+    avoucherZone('UTC');
+
+    foreach (['2026-10-25 02:30 Europe/Bratislava' => 'Europe/Bratislava', '2026-11-01 01:30 America/New_York' => 'America/New_York'] as $text => $zone) {
+        expect(fn () => PromoWindow::read($text))->toThrow(InvalidArgumentException::class, "happens twice in {$zone}");
+    }
+
+    // An abbreviation says which of the two; the site's own repeated hour does not matter to a time in another zone.
+    avoucherZone('Europe/Bratislava');
+    expect(PromoWindow::read('2026-10-25 02:30 CEST')->getTimestamp())->toBe(Carbon::parse('2026-10-25T00:30:00Z')->getTimestamp())
+        ->and(PromoWindow::read('2026-10-25 02:30 CET')->getTimestamp())->toBe(Carbon::parse('2026-10-25T01:30:00Z')->getTimestamp())
+        ->and(PromoWindow::read('2026-10-25 02:30 America/New_York')->getTimestamp())->toBe(Carbon::parse('2026-10-25T06:30:00Z')->getTimestamp());
+});
+
 it('refuses a promotion time the clocks skip', function (string $zone, string $text, string $next) {
     avoucherZone($zone);
     Carbon::setTestNow('2026-03-28 12:00:00');

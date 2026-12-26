@@ -31,8 +31,10 @@ final class PromoWindow
             throw new \InvalidArgumentException("\"{$text}\" does not exist in {$at->getTimezone()->getName()}, as the clocks go forward; give a time that does, such as {$at->format('Y-m-d H:i')}.");
         }
 
-        if (!self::hasOffset($text) && count(SiteZone::moments($at->format('Y-m-d H:i:s'), $zone)) > 1) {
-            throw new \InvalidArgumentException("\"{$text}\" happens twice in {$zone}, as the clocks go back; add the offset, such as {$at->format('Y-m-d\TH:i:sP')}.");
+        $in = $at->getTimezone()->getName();
+
+        if ((self::namesZone($text) || !self::hasOffset($text)) && count(SiteZone::moments($at->format('Y-m-d H:i:s'), $in)) > 1) {
+            throw new \InvalidArgumentException("\"{$text}\" happens twice in {$in}, as the clocks go back; give the offset, such as {$at->format('Y-m-d\TH:i:sP')}.");
         }
 
         return $at;
@@ -127,6 +129,12 @@ final class PromoWindow
         // Hour 24 is the next midnight.
         return $typed['hour'] !== false && ($added['hour'] ?? 0) === 0 && ($added['minute'] ?? 0) === 0 && ($added['second'] ?? 0) === 0
             && sprintf('%02d:%02d', $typed['hour'] % 24, $typed['minute']) !== $at->format('H:i');
+    }
+
+    /** Whether the text names a zone such as Europe/Bratislava, which leaves the repeated hour open; an offset or CEST does not. */
+    private static function namesZone(string $text): bool
+    {
+        return (date_parse($text)['zone_type'] ?? 0) === 3;
     }
 
     /** Whether the text fixes the moment by itself: it then means the same in any zone. */
