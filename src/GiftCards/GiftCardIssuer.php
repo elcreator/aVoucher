@@ -14,6 +14,7 @@ use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Privacy\Recipient;
 use Elcreator\aVoucher\Privacy\RecipientData;
 use Elcreator\aVoucher\Privacy\RecipientResolver;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
@@ -100,7 +101,7 @@ final class GiftCardIssuer
                     CodeType::GIFT_CARD,
                     $this->settings->issuer,
                     $environment,
-                    $this->settings->validDays > 0 ? $now->copy()->addDays($this->settings->validDays) : null,
+                    $this->settings->validDays > 0 ? $now->copy()->setTimezone(SiteZone::name())->addDays($this->settings->validDays) : null,
                     ['order_source' => $order->source, 'order_local_id' => $order->localId, 'line_key' => $lineKey, 'unit' => $unit,
                         'amount_minor' => $line->unitPrice->amount_minor, 'currency' => $line->unitPrice->currency],
                 );

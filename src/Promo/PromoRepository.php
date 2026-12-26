@@ -9,6 +9,7 @@ use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -53,7 +54,7 @@ final class PromoRepository
             throw new \InvalidArgumentException('A promotion needs a name.');
         }
 
-        if (isset($data['starts_at'], $data['ends_at']) && !$data['ends_at']->greaterThan($data['starts_at'])) {
+        if (isset($data['starts_at'], $data['ends_at']) && $data['ends_at']->getTimestamp() <= $data['starts_at']->getTimestamp()) {
             throw new \InvalidArgumentException('A promotion ends after it starts.');
         }
 
@@ -73,8 +74,7 @@ final class PromoRepository
             'category_ids' => $categories === [] ? null : json_encode($categories, JSON_THROW_ON_ERROR),
             'max_uses' => isset($data['max_uses']) ? (int) $data['max_uses'] : null,
             'max_uses_per_customer' => isset($data['max_uses_per_customer']) ? (int) $data['max_uses_per_customer'] : null,
-            'starts_at' => $data['starts_at'] ?? null,
-            'ends_at' => $data['ends_at'] ?? null,
+            ...PromoWindow::columns($data['starts_at'] ?? null, $data['ends_at'] ?? null),
             'stackable' => $rule->stackable,
             'include_shipping' => $rule->includeShipping,
             'created_by' => mb_substr($actor === '' ? Journal::SYSTEM : $actor, 0, 64),
@@ -187,11 +187,7 @@ final class PromoRepository
     /** Active and inside its validity window. */
     public static function running(object $promotion): bool
     {
-        $now = Carbon::now();
-
-        return $promotion->status === self::ACTIVE
-            && ($promotion->starts_at === null || !Carbon::parse($promotion->starts_at)->greaterThan($now))
-            && ($promotion->ends_at === null || Carbon::parse($promotion->ends_at)->greaterThan($now));
+        return $promotion->status === self::ACTIVE && PromoWindow::contains($promotion, Carbon::now());
     }
 
     /** How a code is shown to the customer and managers: a chosen public code as typed, a generated one by its last 4. */
@@ -229,8 +225,10 @@ final class PromoRepository
                 'max_uses_per_customer' => $row->max_uses_per_customer === null ? null : (int) $row->max_uses_per_customer,
                 'test_orders' => DB::table('avoucher_promo_uses')->where('promotion_id', $row->id)->where('status', PromoUsage::USED)->where('environment', 'test')->count(),
                 'given' => $given->map(static fn ($g) => (new Money((int) $g->total, (string) $g->currency))->toDecimalString() . ' ' . $g->currency)->all(),
-                'starts_at' => $row->starts_at,
-                'ends_at' => $row->ends_at,
+                'starts_at' => PromoWindow::starts($row)?->toIso8601String(),
+                'ends_at' => PromoWindow::ends($row)?->toIso8601String(),
+                'day_zone' => SiteZone::of($row),
+                'unclear' => PromoWindow::unclear($row),
             ];
         }
 

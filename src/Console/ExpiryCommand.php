@@ -2,7 +2,6 @@
 
 namespace Elcreator\aVoucher\Console;
 
-use Carbon\Carbon;
 use Elcreator\aVoucher\Accounting\Expiries;
 use Elcreator\aVoucher\Accounting\ExpiryRefused;
 use Elcreator\aVoucher\Codes\CodeVault;
@@ -55,7 +54,7 @@ class ExpiryCommand extends Command
 
             foreach ($rows as $row) {
                 $this->line(sprintf('%s  %s  %s  expired %s  %s', $row->uuid, CodeVault::mask((string) $row->code_last4), Expiries::money((int) $row->owed_minor, (string) $row->currency),
-                    Carbon::parse($row->expires_at)->toDateString(), $row->environment));
+                    Expiries::expiredOn($row), $row->environment));
             }
 
             $total += count($rows);

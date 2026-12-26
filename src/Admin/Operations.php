@@ -17,6 +17,7 @@ use Elcreator\aVoucher\Accounting\Proposals;
 use Elcreator\aVoucher\Accounting\Treatment;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\aVoucherServiceProvider;
+use Elcreator\aVoucher\Codes\CodeExpiry;
 use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeStatus;
@@ -30,8 +31,10 @@ use Elcreator\aVoucher\Manager\ManagerActions;
 use Elcreator\aVoucher\Promo\PromoRepository;
 use Elcreator\aVoucher\Promo\PromoRule;
 use Elcreator\aVoucher\Promo\PromoSettings;
+use Elcreator\aVoucher\Promo\PromoWindow;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Illuminate\Container\Container;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -232,6 +235,8 @@ final class Operations
             'given' => $row['given'],
             'starts_at' => self::time($row['starts_at']),
             'ends_at' => self::time($row['ends_at']),
+            'time_zone' => $row['day_zone'],
+            'unclear_times' => $row['unclear'],
         ], array_slice($stats, 0, self::PAGE_LIMIT))];
     }
 
@@ -307,6 +312,10 @@ final class Operations
         }
 
         $out = ['promotion' => $this->promotion($promotion)];
+
+        if (($note = PromoWindow::note($this->text($a, 'starts', 40), $this->text($a, 'ends', 40))) !== null) {
+            $out['time_note'] = $note;
+        }
 
         if ($code !== null) {
             $out['public_code'] = (string) $code->display;
@@ -624,7 +633,8 @@ final class Operations
             'currency' => $currency,
             'nominal' => (new Money((int) $row->amount_minor, $currency))->toDecimalString() . ' ' . $currency,
             'balance' => (new Money((int) $row->balance_minor, $currency))->toDecimalString() . ' ' . $currency,
-            'expires_at' => self::time($row->expires_at),
+            'expires_at' => self::time(CodeExpiry::until($row)),
+            'valid_until' => CodeExpiry::day($row),
             'issued_at' => self::time($row->created_at),
             'mailed' => $row->mailed_at !== null,
             'treatment' => $this->app->make(Treatments::class)->latest((int) $row->id, (string) $row->issuer)->toArray(),
@@ -731,8 +741,9 @@ final class Operations
             'max_uses_per_customer' => $row->max_uses_per_customer === null ? null : (int) $row->max_uses_per_customer,
             'stackable' => (bool) $row->stackable,
             'include_shipping' => (bool) $row->include_shipping,
-            'starts_at' => self::time($row->starts_at),
-            'ends_at' => self::time($row->ends_at),
+            'starts_at' => self::time(PromoWindow::starts($row)),
+            'ends_at' => self::time(PromoWindow::ends($row)),
+            'time_zone' => SiteZone::of($row),
         ];
     }
 
@@ -844,9 +855,9 @@ final class Operations
         }
 
         try {
-            return Carbon::parse($value);
-        } catch (\Throwable) {
-            throw AdminFailure::invalid($key, "{$key} is a date and time, such as 2026-12-10 00:00.");
+            return PromoWindow::read($value);
+        } catch (\InvalidArgumentException $e) {
+            throw AdminFailure::invalid($key, $key . ': ' . $e->getMessage());
         }
     }
 

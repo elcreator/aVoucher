@@ -399,3 +399,10 @@ function avoucherRedeemer(): Elcreator\aVoucher\Redemption\GiftCardRedeemer
     return app(Elcreator\aVoucher\Redemption\GiftCardRedeemer::class);
 }
 
+
+/** Sets the site's time zone as the CMS does at boot, for PHP too. Reset PHP's with `date_default_timezone_set()`. */
+function avoucherZone(string $zone): void
+{
+    AvoucherTestCore::$config['site_timezone'] = $zone;
+    date_default_timezone_set($zone);
+}

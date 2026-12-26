@@ -219,7 +219,7 @@ it('stops the order when the reserved code was voided or expired after it was en
         ->and(app(PromoUsage::class)->find($use->uuid)->order_ref)->toBeNull();
 })->with([
     'voided' => [['status' => 'void']],
-    'expired' => [fn () => ['expires_at' => Carbon::now()->subMinute()]],
+    'expired' => [fn () => ['expires_at' => Carbon::now()->subDay()]],
 ]);
 
 it('applies nothing to an order without codes in the session', function () {

@@ -62,7 +62,7 @@ See [Gift cards](gift-cards.md).
 | `gift_cards.require_virtual` | none | bool, `true` | Issue only for lines that need no shipping (sCommerce Virtual or Service type). |
 | `gift_cards.issue_on` | none | list of strings, `['final', 'manual']` | Payment ledger kinds that issue cards. A deposit is not full payment, so it does not. See [Issuing](gift-cards.md#issuing). |
 | `gift_cards.paid_statuses` | none | list of ints, `[3]` | Order payment statuses (the shop's own codes) that mean fully paid. Cards wait for one. In sCommerce, 3 is paid. |
-| `gift_cards.valid_days` | `AVOUCHER_GIFT_CARD_VALID_DAYS` | int, `0` | Days a card stays valid after issue. 0 means no expiry. Check the minimum your jurisdiction requires. |
+| `gift_cards.valid_days` | `AVOUCHER_GIFT_CARD_VALID_DAYS` | int, `0` | Days a card stays valid after issue, to the end of the last day in the site's time zone. 0 means no expiry. Check the minimum your jurisdiction requires. |
 | `gift_cards.max_per_line` | none | int, `50` | Upper bound of cards per order line, against a mistyped quantity. |
 | `gift_cards.recipient_fields.name` | none | string, `gift_recipient_name` | Checkout contact field (sCommerce `user_info`) with the recipient's name. |
 | `gift_cards.recipient_fields.email` | none | string, `gift_recipient_email` | Contact field with the recipient's email. Cards of the order go there instead of to the buyer. |

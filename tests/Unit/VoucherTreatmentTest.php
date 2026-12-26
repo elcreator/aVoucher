@@ -358,6 +358,7 @@ it('owes an expired card again before it pays once its expiry was extended', fun
     avoucherApprove('*', Treatment::MULTI_PURPOSE);
     [$card] = avoucherIssue('GIFT-100', 10000);
     DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2026-12-22 09:00:00']);
+    Carbon::setTestNow('2026-12-23 10:00:00');
     app(Expiries::class)->sweep();
     DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2027-12-31 00:00:00']);
 
@@ -510,6 +511,7 @@ it('expires nothing when the card was extended after the sweep selected it', fun
     avoucherApprove('*', Treatment::MULTI_PURPOSE);
     [$card] = avoucherIssue('GIFT-100', 10000);
     DB::table('avoucher_codes')->where('id', $card)->update(['expires_at' => '2026-12-22 09:00:00']);
+    Carbon::setTestNow('2026-12-23 10:00:00');
     $extended = false;
 
     // Another request extends the card between the sweep's selection and its card lock.

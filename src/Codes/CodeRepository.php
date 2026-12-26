@@ -29,7 +29,7 @@ final class CodeRepository
     }
 
     /**
-     * Inserts a new unique code; runs inside the caller's transaction when there is one.
+     * Inserts a new unique code, valid to the end of the site's day `$expiresAt` falls on; runs inside the caller's transaction when there is one.
      *
      * @param array<string, scalar|null> $journal extra journal data (ids and amounts only)
      */
@@ -102,7 +102,7 @@ final class CodeRepository
             'code_hash' => $hash,
             'code_cipher' => $this->vault->seal($code, $uuid),
             'code_last4' => $last4,
-            'expires_at' => $expiresAt,
+            ...CodeExpiry::columns($expiresAt),
             'created_at' => $now,
             'updated_at' => $now,
         ]);
@@ -141,7 +141,7 @@ final class CodeRepository
     /** Active and not expired. */
     public static function usable(object $row): bool
     {
-        return $row->status === CodeStatus::ACTIVE && ($row->expires_at === null || !Carbon::parse($row->expires_at)->isPast());
+        return $row->status === CodeStatus::ACTIVE && !CodeExpiry::passed($row);
     }
 
     /** The clear code of a stored row, for the buyer only. */

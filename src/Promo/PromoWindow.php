@@ -1,0 +1,119 @@
+<?php
+
+namespace Elcreator\aVoucher\Promo;
+
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
+use Elcreator\aVoucher\Support\SiteZone;
+
+/**
+ * When a promotion starts and ends (`ends` is exclusive), as exact moments: `starts_ts` and `ends_ts`, beside the older
+ * columns with the wall time of `day_zone`. An older column that no longer says the same was changed alone: then it counts.
+ */
+final class PromoWindow
+{
+    /**
+     * A time a person typed. One without an offset is the site's time.
+     *
+     * @throws \InvalidArgumentException when it is no time, or one that happens twice
+     */
+    public static function read(string $text): Carbon
+    {
+        $zone = SiteZone::name();
+
+        try {
+            $at = Carbon::parse($text, $zone);
+        } catch (\Throwable) {
+            throw new \InvalidArgumentException("\"{$text}\" is not a date and time, such as 2026-12-10 00:00.");
+        }
+
+        if (!self::hasOffset($text) && count(SiteZone::moments($at->format('Y-m-d H:i:s'), $zone)) > 1) {
+            throw new \InvalidArgumentException("\"{$text}\" happens twice in {$zone}, as the clocks go back; add the offset, such as {$at->format('Y-m-d\TH:i:sP')}.");
+        }
+
+        return $at;
+    }
+
+    /** What to tell the person whose times had no offset; null when all had one. */
+    public static function note(?string $starts, ?string $ends): ?string
+    {
+        $assumed = array_keys(array_filter(['starts' => $starts, 'ends' => $ends], static fn (?string $text) => $text !== null && $text !== '' && !self::hasOffset($text)));
+
+        return $assumed === [] ? null : sprintf('No offset was given for %s: read as the site\'s time, %s.', implode(' and ', $assumed), SiteZone::name());
+    }
+
+    /** @return array<string, string|int|null> */
+    public static function columns(?CarbonInterface $starts, ?CarbonInterface $ends): array
+    {
+        $zone = SiteZone::name();
+
+        return [
+            'starts_at' => $starts === null ? null : SiteZone::wall($starts->getTimestamp(), $zone),
+            'starts_ts' => $starts?->getTimestamp(),
+            'ends_at' => $ends === null ? null : SiteZone::wall($ends->getTimestamp(), $zone),
+            'ends_ts' => $ends?->getTimestamp(),
+            'day_zone' => $zone,
+            'day_zone_from' => SiteZone::RECORDED,
+        ];
+    }
+
+    public static function starts(object $row): ?Carbon
+    {
+        return self::moment($row, 'starts');
+    }
+
+    public static function ends(object $row): ?Carbon
+    {
+        return self::moment($row, 'ends');
+    }
+
+    public static function contains(object $row, CarbonInterface $now): bool
+    {
+        $starts = self::starts($row);
+        $ends = self::ends($row);
+
+        return ($starts === null || $starts->getTimestamp() <= $now->getTimestamp()) && ($ends === null || $ends->getTimestamp() > $now->getTimestamp());
+    }
+
+    /**
+     * The limits whose stored wall time does not say which moment is meant (the hour repeated in autumn). The first one
+     * counts, as before; a person decides.
+     *
+     * @return list<string> of `starts` and `ends`
+     */
+    public static function unclear(object $row): array
+    {
+        return array_values(array_filter(['starts', 'ends'], static fn (string $name) => $row->{$name . '_at'} !== null && self::kept($row, $name) === null
+            && count(SiteZone::moments(self::wall($row, $name), SiteZone::of($row))) > 1));
+    }
+
+    private static function moment(object $row, string $name): ?Carbon
+    {
+        if ($row->{$name . '_at'} === null) {
+            return null;
+        }
+
+        $zone = SiteZone::of($row);
+        $wall = self::wall($row, $name);
+
+        return Carbon::createFromTimestamp(self::kept($row, $name) ?? SiteZone::moments($wall, $zone)[0] ?? Carbon::parse($wall, $zone)->getTimestamp(), $zone);
+    }
+
+    private static function kept(object $row, string $name): ?int
+    {
+        $kept = $row->{$name . '_ts'} ?? null;
+
+        return $kept !== null && SiteZone::wall((int) $kept, SiteZone::of($row)) === self::wall($row, $name) ? (int) $kept : null;
+    }
+
+    private static function wall(object $row, string $name): string
+    {
+        return substr((string) $row->{$name . '_at'}, 0, 19);
+    }
+
+    /** Whether the text fixes the moment by itself: it then means the same in any zone. */
+    private static function hasOffset(string $text): bool
+    {
+        return Carbon::parse($text, 'UTC')->getTimestamp() === Carbon::parse($text, 'Pacific/Auckland')->getTimestamp();
+    }
+}

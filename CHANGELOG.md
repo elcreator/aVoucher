@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Fixed: a gift card is valid to the end of the day printed on it, not to the hour it was bought. Cards not expired yet
+  get the same; expired cards and their recorded movements stay as they are. An `expiry` movement is dated at the end of
+  that day.
+- Fixed: a promotion's start and end given with an offset keep the moment they name; the offset was dropped before.
+  Without an offset they are the site's time, and the answer says so. **Check promotions created earlier with an offset:
+  they run by its wall time, and that cannot be detected.**
+- Added: `expires_ts`, `starts_ts` and `ends_ts` (seconds since 1970 UTC) with the time zone they belong to (`day_zone`),
+  so a change of `site_timezone` moves no card and no promotion. The older columns are still written. **Upgrade note: stop
+  the workers, update, run the migrations, start the workers.** Existing rows get the present `site_timezone`, marked
+  `assumed`. `avoucher:promo:stats` names promotions whose old time falls in the hour repeated in autumn.
+- Changed: `avoucher.giftcards` adds `valid_until` (the printed day), and the promotion tools add `time_zone`, `time_note`
+  and `unclear_times`. `PromoRepository::stats()` gives `starts_at` and `ends_at` with their offset.
 - Added: voucher treatments. A manager approves how gift cards are treated (`single_purpose`, `multi_purpose`,
   `promotional`, `customer_credit`) per issuing entity and SKU from a day on, with the reason; a new card is classified by
   the rule in force, or stays `unknown` for review. Nothing is assumed: without a rule every card is `unknown`.
