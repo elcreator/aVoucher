@@ -30,12 +30,12 @@ final class LiabilityLedger
      * Records a change of `amountMinor` (signed). The caller holds the card row lock.
      * `$balanceBeforeMinor` is the card's balance before the change: it opens the ledger of a card
      * issued before movements were kept.
-     * `$at` dates a change on another moment than now (whole seconds), in the zone its day is taken in: both are kept,
-     * so a later change of the site's zone moves neither.
+     * `$dayZone` is for a change dated on a day of the card itself (its expiry): the zone `$at`, in whole seconds, is
+     * given in. Both are kept, so a later change of the site's zone moves neither.
      *
      * @param array{redemption?: string|null, credit?: string|null, order_source?: string|null, order_local_id?: string|null} $links
      */
-    public function record(int $codeId, string $kind, int $amountMinor, string $reference, int $balanceBeforeMinor, array $links = [], string $actor = Journal::SYSTEM, ?CarbonInterface $at = null): ?object
+    public function record(int $codeId, string $kind, int $amountMinor, string $reference, int $balanceBeforeMinor, array $links = [], string $actor = Journal::SYSTEM, ?CarbonInterface $at = null, ?string $dayZone = null): ?object
     {
         if (!in_array($kind, Movement::ALL, true)) {
             throw new \InvalidArgumentException('Unknown movement kind.');
@@ -53,28 +53,27 @@ final class LiabilityLedger
             return null;
         }
 
-        $zone = $at?->getTimezone()->getName();
         $at ??= Carbon::now();
         // A card issued in this transaction has nothing to lock yet; a locking read would only gap-lock other issues.
         $before = $kind === Movement::ISSUE ? $this->liability($codeId) : $this->owed($codeId);
 
         if ($before === null && $kind !== Movement::ISSUE) {
-            $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at, zone: $zone);
+            $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at, dayZone: $dayZone);
             $before = $balanceBeforeMinor;
         }
 
         if ($kind === Movement::REDEMPTION && $before < $balanceBeforeMinor) {
             // Released by an expiry, yet the holder spends it (the card was extended): owed again first.
             $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $codeId)->max('id');
-            $this->insert($card, Movement::REINSTATEMENT, $balanceBeforeMinor - $before, $balanceBeforeMinor, 'reinstatement:' . $card->uuid . ':' . $last, [], Journal::SYSTEM, $at, zone: $zone);
+            $this->insert($card, Movement::REINSTATEMENT, $balanceBeforeMinor - $before, $balanceBeforeMinor, 'reinstatement:' . $card->uuid . ':' . $last, [], Journal::SYSTEM, $at);
             $before = $balanceBeforeMinor;
         }
 
-        return $this->insert($card, $kind, $amountMinor, (int) $before + $amountMinor, $reference, $links, $actor, $at, zone: $zone);
+        return $this->insert($card, $kind, $amountMinor, (int) $before + $amountMinor, $reference, $links, $actor, $at, dayZone: $dayZone);
     }
 
     /** Releases everything the card still owes (void, refund of its sale, expiry); null when it owes nothing. */
-    public function release(int $codeId, string $kind, string $reference, int $balanceMinor, string $actor = Journal::SYSTEM, ?CarbonInterface $at = null, array $links = []): ?object
+    public function release(int $codeId, string $kind, string $reference, int $balanceMinor, string $actor = Journal::SYSTEM, ?CarbonInterface $at = null, array $links = [], ?string $dayZone = null): ?object
     {
         if (($existing = DB::table('avoucher_liability_movements')->where('reference', mb_substr($reference, 0, 191))->first()) !== null) {
             return $existing;
@@ -82,7 +81,7 @@ final class LiabilityLedger
 
         $owed = $this->owed($codeId) ?? $balanceMinor;
 
-        return $owed > 0 ? $this->record($codeId, $kind, -$owed, $reference, $balanceMinor, $links, $actor, $at) : null;
+        return $owed > 0 ? $this->record($codeId, $kind, -$owed, $reference, $balanceMinor, $links, $actor, $at, $dayZone) : null;
     }
 
     /**
@@ -291,7 +290,7 @@ final class LiabilityLedger
             ->select(['c.id', 'c.uuid', 'c.issuer', 'c.code_last4', 'g.environment', 'g.currency'])->first();
     }
 
-    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null, ?string $zone = null): object
+    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null, ?string $dayZone = null): object
     {
         $classification ??= $this->treatments->at((int) $card->id, $at->toDateString(), (string) $card->issuer);
         // A classification movement keeps the mappings of every kind; any other one its own.
@@ -317,7 +316,7 @@ final class LiabilityLedger
             'order_local_id' => isset($links['order_local_id']) ? mb_substr((string) $links['order_local_id'], 0, 64) : null,
             'actor' => mb_substr($actor === '' ? Journal::SYSTEM : $actor, 0, 64),
             'occurred_at' => $at, // the wall time of its own zone
-        ] + ($zone === null ? [] : ['occurred_ts' => $at->getTimestamp(), 'day_zone' => $zone]);
+        ] + ($dayZone === null ? [] : ['occurred_ts' => $at->getTimestamp(), 'day_zone' => $dayZone]);
         $id = DB::table('avoucher_liability_movements')->insertGetId($row);
 
         return DB::table('avoucher_liability_movements')->where('id', $id)->first();

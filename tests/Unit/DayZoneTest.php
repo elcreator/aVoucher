@@ -126,6 +126,8 @@ it('changes neither the day nor the limit of a card when the site moves', functi
     expect($movement['kind'])->toBe('expiry')
         ->and($movement['occurred_at'])->toBe($end->format('Y-m-d\TH:i:s.vP'))
         ->and($row->occurred_at)->toStartWith('2026-07-01 23:59:59')
+        // The sale is written and read as before.
+        ->and((array) DB::table('avoucher_liability_movements')->where('kind', 'issue')->first(['occurred_ts', 'day_zone']))->toBe(['occurred_ts' => null, 'day_zone' => null])
         ->and([(int) $row->occurred_ts, $row->day_zone])->toBe([$end->getTimestamp(), $from])
         ->and($ledger->since()['movements'][1]['payload_hash'])->toBe($movement['payload_hash'])
         ->and($ledger->history((string) $card->uuid)['movements'][1]['payload_hash'])->toBe($movement['payload_hash']);

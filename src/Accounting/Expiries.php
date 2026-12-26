@@ -11,6 +11,7 @@ use Elcreator\aVoucher\Codes\CodeStatus;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -157,7 +158,7 @@ final class Expiries
         $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $code->id)->max('id');
 
         return $this->liabilities->release((int) $code->id, Movement::EXPIRY, 'expiry:' . $code->uuid . ':' . $last, (int) $card->balance_minor,
-            $actor, CodeExpiry::until($code));
+            $actor, CodeExpiry::until($code), dayZone: SiteZone::of($code));
     }
 
     private function codeId(string $cardUuid): int
