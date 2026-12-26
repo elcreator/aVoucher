@@ -14,6 +14,9 @@ use Illuminate\Support\Facades\Schema;
  * columns stay as they are. A promotion's time in the hour repeated in autumn gets no integer: `avoucher:promo:stats`
  * lists such promotions. Every step is checked on its own and a row is done once it has a zone, so a stopped run
  * continues and a second one changes nothing. No-op down().
+ *
+ * An `expiry` movement keeps its moment and the card's zone too (`occurred_ts`, `day_zone`). Movements recorded before are
+ * not touched: they are read, and hashed, as they were.
  */
 return new class extends Migration {
     private const COLUMNS = ['avoucher_codes' => ['expires'], 'avoucher_promotions' => ['starts', 'ends']];
@@ -28,6 +31,9 @@ return new class extends Migration {
             $this->add($table, 'day_zone', static fn (Blueprint $t) => $t->string('day_zone', 64)->nullable());
             $this->add($table, 'day_zone_from', static fn (Blueprint $t) => $t->string('day_zone_from', 8)->nullable());
         }
+
+        $this->add('avoucher_liability_movements', 'occurred_ts', static fn (Blueprint $t) => $t->bigInteger('occurred_ts')->nullable());
+        $this->add('avoucher_liability_movements', 'day_zone', static fn (Blueprint $t) => $t->string('day_zone', 64)->nullable());
 
         $zone = SiteZone::name();
         $assumed = ['day_zone' => $zone, 'day_zone_from' => SiteZone::ASSUMED];

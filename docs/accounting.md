@@ -130,7 +130,9 @@ who releases it:
   confirmation; the command releases nothing without someone to answer. The page requires a reason, the command takes one
   if given. A card extended, voided or released meanwhile, or one that owes another amount or expired on another day than
   the confirmed ones, is refused and nothing is written.
-- **What is written.** The same `expiry` movement for both settings, once, dated at the last second the card was valid, so on the printed day in the card's time zone; a person's release has
+- **What is written.** The same `expiry` movement for both settings, once, dated at the last second the card was valid, so on the printed day in the card's time zone
+  (kept with the movement as `occurred_ts` and `day_zone`), also after the site's time zone changed. Its `occurred_at` carries the
+  offset of that zone: take the day from its date as written, not after converting it to another zone. A person's release has
   that person as its actor and an `expiry_released` entry in `avoucher_journal`. It cannot be undone, but an extended
   card that pays again owes the amount again (`reinstatement`).
 - **What is not touched.** The holder's balance, by either setting. Movements released before the setting changed stay.

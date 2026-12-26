@@ -4,7 +4,8 @@
 
 - Fixed: a gift card is valid to the end of the day printed on it, not to the hour it was bought. Cards not expired yet
   get the same; expired cards and their recorded movements stay as they are. An `expiry` movement is dated at the end of
-  that day.
+  that day in the card's time zone, also after the site's time zone changed; it keeps both as `occurred_ts` and `day_zone`.
+  Movements recorded before keep their date and their `payload_hash`.
 - Fixed: a promotion's start and end given with an offset keep the moment they name; the offset was dropped before.
   Without an offset they are the site's time, and the answer says so. **Check promotions created earlier with an offset:
   they run by its wall time, and that cannot be detected.**

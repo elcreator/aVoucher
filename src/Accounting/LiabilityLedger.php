@@ -30,6 +30,8 @@ final class LiabilityLedger
      * Records a change of `amountMinor` (signed). The caller holds the card row lock.
      * `$balanceBeforeMinor` is the card's balance before the change: it opens the ledger of a card
      * issued before movements were kept.
+     * `$at` dates a change on another moment than now (whole seconds), in the zone its day is taken in: both are kept,
+     * so a later change of the site's zone moves neither.
      *
      * @param array{redemption?: string|null, credit?: string|null, order_source?: string|null, order_local_id?: string|null} $links
      */
@@ -51,23 +53,24 @@ final class LiabilityLedger
             return null;
         }
 
+        $zone = $at?->getTimezone()->getName();
         $at ??= Carbon::now();
         // A card issued in this transaction has nothing to lock yet; a locking read would only gap-lock other issues.
         $before = $kind === Movement::ISSUE ? $this->liability($codeId) : $this->owed($codeId);
 
         if ($before === null && $kind !== Movement::ISSUE) {
-            $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at);
+            $this->insert($card, Movement::OPENING, $balanceBeforeMinor, $balanceBeforeMinor, 'opening:' . $card->uuid, [], Journal::SYSTEM, $at, zone: $zone);
             $before = $balanceBeforeMinor;
         }
 
         if ($kind === Movement::REDEMPTION && $before < $balanceBeforeMinor) {
             // Released by an expiry, yet the holder spends it (the card was extended): owed again first.
             $last = (int) DB::table('avoucher_liability_movements')->where('code_id', $codeId)->max('id');
-            $this->insert($card, Movement::REINSTATEMENT, $balanceBeforeMinor - $before, $balanceBeforeMinor, 'reinstatement:' . $card->uuid . ':' . $last, [], Journal::SYSTEM, $at);
+            $this->insert($card, Movement::REINSTATEMENT, $balanceBeforeMinor - $before, $balanceBeforeMinor, 'reinstatement:' . $card->uuid . ':' . $last, [], Journal::SYSTEM, $at, zone: $zone);
             $before = $balanceBeforeMinor;
         }
 
-        return $this->insert($card, $kind, $amountMinor, (int) $before + $amountMinor, $reference, $links, $actor, $at);
+        return $this->insert($card, $kind, $amountMinor, (int) $before + $amountMinor, $reference, $links, $actor, $at, zone: $zone);
     }
 
     /** Releases everything the card still owes (void, refund of its sale, expiry); null when it owes nothing. */
@@ -233,7 +236,9 @@ final class LiabilityLedger
             'redemption' => $row->redemption_uuid === null ? null : (string) $row->redemption_uuid,
             'credit' => $row->credit_uuid === null ? null : (string) $row->credit_uuid,
             'order' => $row->order_local_id === null ? null : ['source' => (string) $row->order_source, 'id' => (string) $row->order_local_id],
-            'occurred_at' => Carbon::parse($row->occurred_at)->format('Y-m-d\TH:i:s.vP'),
+            // Its date is the day it counts on.
+            'occurred_at' => (isset($row->occurred_ts, $row->day_zone) ? Carbon::createFromTimestamp((int) $row->occurred_ts, $row->day_zone)
+                : Carbon::parse($row->occurred_at))->format('Y-m-d\TH:i:s.vP'),
         ];
         // The sequence is where the consumer read it, not content: a movement read before it was numbered hashes the same.
         $payload['payload_hash'] = hash('sha256', json_encode(array_diff_key($payload, ['sequence' => true]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
@@ -286,7 +291,7 @@ final class LiabilityLedger
             ->select(['c.id', 'c.uuid', 'c.issuer', 'c.code_last4', 'g.environment', 'g.currency'])->first();
     }
 
-    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null): object
+    private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null, ?string $zone = null): object
     {
         $classification ??= $this->treatments->at((int) $card->id, $at->toDateString(), (string) $card->issuer);
         // A classification movement keeps the mappings of every kind; any other one its own.
@@ -311,8 +316,8 @@ final class LiabilityLedger
             'order_source' => isset($links['order_local_id']) ? mb_substr((string) ($links['order_source'] ?? ''), 0, 32) : null,
             'order_local_id' => isset($links['order_local_id']) ? mb_substr((string) $links['order_local_id'], 0, 64) : null,
             'actor' => mb_substr($actor === '' ? Journal::SYSTEM : $actor, 0, 64),
-            'occurred_at' => $at,
-        ];
+            'occurred_at' => $at, // the wall time of its own zone
+        ] + ($zone === null ? [] : ['occurred_ts' => $at->getTimestamp(), 'day_zone' => $zone]);
         $id = DB::table('avoucher_liability_movements')->insertGetId($row);
 
         return DB::table('avoucher_liability_movements')->where('id', $id)->first();

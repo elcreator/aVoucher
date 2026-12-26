@@ -38,7 +38,7 @@ final class CodeExpiry
         return $row->expires_at === null ? null : substr((string) $row->expires_at, 0, 10);
     }
 
-    /** The last second the code is valid, in PHP's zone as the older columns are written; null when it does not expire. */
+    /** The last second the code is valid, in the code's zone, so it reads as the printed day; null when it does not expire. */
     public static function until(object $row): ?Carbon
     {
         if (($day = self::day($row)) === null) {
@@ -49,7 +49,7 @@ final class CodeExpiry
         $kept = $row->expires_ts ?? null;
         $until = $kept !== null && substr(SiteZone::wall((int) $kept, $zone), 0, 10) === $day ? (int) $kept : SiteZone::dayEnd($day, $zone);
 
-        return Carbon::createFromTimestamp($until, date_default_timezone_get());
+        return Carbon::createFromTimestamp($until, $zone);
     }
 
     public static function passed(object $row, ?CarbonInterface $now = null): bool

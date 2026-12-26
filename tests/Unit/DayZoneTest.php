@@ -120,13 +120,56 @@ it('changes neither the day nor the limit of a card when the site moves', functi
     }
 
     app(Expiries::class)->sweep();
-    $movement = app(LiabilityLedger::class)->forCard((int) $card->id)[1];
+    $ledger = app(LiabilityLedger::class);
+    $movement = $ledger->forCard((int) $card->id)[1];
+    $row = DB::table('avoucher_liability_movements')->where('kind', 'expiry')->first();
     expect($movement['kind'])->toBe('expiry')
-        ->and(Carbon::parse($movement['occurred_at'])->getTimestamp())->toBe($end->getTimestamp());
+        ->and($movement['occurred_at'])->toBe($end->format('Y-m-d\TH:i:s.vP'))
+        ->and($row->occurred_at)->toStartWith('2026-07-01 23:59:59')
+        ->and([(int) $row->occurred_ts, $row->day_zone])->toBe([$end->getTimestamp(), $from])
+        ->and($ledger->since()['movements'][1]['payload_hash'])->toBe($movement['payload_hash'])
+        ->and($ledger->history((string) $card->uuid)['movements'][1]['payload_hash'])->toBe($movement['payload_hash']);
+
+    // Nor does a further move change it.
+    avoucherZone('Europe/Bratislava');
+    expect($ledger->forCard((int) $card->id)[1])->toEqual(['sequence' => 2] + $movement);
 })->with([
     'west' => ['Pacific/Auckland', 'America/New_York'],
     'east' => ['America/New_York', 'Pacific/Auckland'],
+    'far west, on the day before there' => ['Pacific/Kiritimati', 'Pacific/Honolulu'],
 ]);
+
+it('books the expiry of a card that kept an early hour on its day, also when the site moved west', function () {
+    avoucherZone('Europe/Bratislava');
+    Carbon::setTestNow('2026-12-26 16:00:00');
+    $id = avoucherCard()['id'];
+    avoucherOldRow('avoucher_codes', $id, ['expires_at' => '2026-12-01 03:00:00.000']);
+    avoucherZoneMigration()->up();
+    avoucherZone('America/New_York');
+
+    app(Expiries::class)->sweep();
+    $movements = app(LiabilityLedger::class)->forCard($id);
+    expect(end($movements)['kind'])->toBe('expiry')
+        ->and(end($movements)['occurred_at'])->toBe('2026-12-01T03:00:00.000+01:00')
+        ->and(DB::table('avoucher_liability_movements')->where('kind', 'expiry')->value('occurred_at'))->toStartWith('2026-12-01 03:00:00');
+});
+
+it('reads and hashes a movement recorded before its zone was kept as it did then', function () {
+    avoucherZone('Europe/Bratislava');
+    $card = avoucherSold('2026-06-01 12:00:00', 30);
+    Carbon::setTestNow('2026-07-02 08:00:00');
+    app(Expiries::class)->sweep();
+    $ledger = app(LiabilityLedger::class);
+    $kept = $ledger->forCard((int) $card->id);
+
+    DB::table('avoucher_liability_movements')->update(['occurred_ts' => null, 'day_zone' => null]);
+    $rows = DB::table('avoucher_liability_movements')->get()->all();
+    avoucherZoneMigration()->up();
+
+    expect($ledger->forCard((int) $card->id))->toBe($kept)
+        ->and($kept[1]['occurred_at'])->toBe('2026-07-01T23:59:59.000+02:00')
+        ->and(DB::table('avoucher_liability_movements')->get()->all())->toEqual($rows);
+});
 
 it('follows an expiry changed by hand in the older column, to the end of its day', function () {
     avoucherZone('Europe/Bratislava');
@@ -204,7 +247,8 @@ it('continues a migration that stopped halfway', function () {
     $id = avoucherCard()['id'];
     DB::table('avoucher_codes')->where('id', $id)->update(['expires_at' => '2027-12-25 15:00:00']);
 
-    foreach (['avoucher_codes' => ['day_zone', 'day_zone_from'], 'avoucher_promotions' => ['ends_ts', 'day_zone', 'day_zone_from']] as $table => $columns) {
+    foreach (['avoucher_codes' => ['day_zone', 'day_zone_from'], 'avoucher_promotions' => ['ends_ts', 'day_zone', 'day_zone_from'],
+        'avoucher_liability_movements' => ['day_zone']] as $table => $columns) {
         Schema::table($table, fn ($t) => $t->dropColumn($columns));
     }
 
@@ -213,7 +257,8 @@ it('continues a migration that stopped halfway', function () {
 
     expect((int) $row->expires_ts)->toBe(Carbon::parse('2027-12-25T23:59:59-05:00')->getTimestamp())
         ->and($row->day_zone)->toBe('America/New_York')
-        ->and(Schema::hasColumns('avoucher_promotions', ['starts_ts', 'ends_ts', 'day_zone', 'day_zone_from']))->toBeTrue();
+        ->and(Schema::hasColumns('avoucher_promotions', ['starts_ts', 'ends_ts', 'day_zone', 'day_zone_from']))->toBeTrue()
+        ->and(Schema::hasColumns('avoucher_liability_movements', ['occurred_ts', 'day_zone']))->toBeTrue();
 });
 
 it('starts and ends a promotion at the moment its offset names', function (string $zone) {
