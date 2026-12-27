@@ -83,7 +83,7 @@ return new class extends Migration {
                 $table->string('action', 32);
                 $table->string('actor', 64);
                 $table->text('data')->nullable(); // JSON, never a code or personal data
-                $table->timestamp('created_at', 3);
+                $table->timestamp('created_at', 3)->useCurrent();
 
                 $table->index('code_id', 'avoucher_journal_code');
             });

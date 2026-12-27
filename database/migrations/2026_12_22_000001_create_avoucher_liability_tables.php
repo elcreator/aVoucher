@@ -25,7 +25,7 @@ return new class extends Migration {
                 $table->string('source', 32);
                 $table->string('reason', 191);
                 $table->string('actor', 64);
-                $table->timestamp('created_at', 3);
+                $table->timestamp('created_at', 3)->useCurrent();
                 $table->index(['entity', 'effective_from'], 'avoucher_treatment_rules_entity');
             });
         }
@@ -45,7 +45,7 @@ return new class extends Migration {
                 $table->char('rule_uuid', 36)->nullable();
                 $table->string('reason', 191)->nullable();
                 $table->string('actor', 64);
-                $table->timestamp('created_at', 3);
+                $table->timestamp('created_at', 3)->useCurrent();
                 $table->index('code_id', 'avoucher_card_treatments_code');
             });
         }
@@ -75,7 +75,7 @@ return new class extends Migration {
                 $table->string('order_source', 32)->nullable();
                 $table->string('order_local_id', 64)->nullable();
                 $table->string('actor', 64);
-                $table->timestamp('occurred_at', 3);
+                $table->timestamp('occurred_at', 3)->useCurrent();
                 $table->index('code_id', 'avoucher_liability_movements_code');
                 $table->index(['environment', 'sequence'], 'avoucher_liability_movements_env');
             });
