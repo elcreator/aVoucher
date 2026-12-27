@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: on MariaDB with `explicit_defaults_for_timestamp` off (the default up to 10.9) the server gave the first required time of several tables
+  `ON UPDATE CURRENT_TIMESTAMP`, so a later update of the row replaced it by the present time: a liability movement got
+  the time it was numbered as `occurred_at`, a redemption's `expires_at` moved when it was updated. **Upgrade:** run migration
+  `2026_12_27_000001_remove_avoucher_timestamp_on_update`; it keeps types and values and cannot restore a time already
+  replaced.
+
 - Fixed: a gift card is valid to the end of the day printed on it, not to the hour it was bought. Cards not expired yet
   get the same; expired cards and their recorded movements stay as they are. An `expiry` movement is dated at the end of
   that day in the card's time zone, also after the site's time zone changed; it keeps both as `occurred_ts` and `day_zone`.

@@ -34,7 +34,7 @@ return new class extends Migration {
                 $table->string('order_source', 32)->nullable();
                 $table->string('order_local_id', 64)->nullable();
                 $table->string('ledger_kind', 16)->nullable();
-                $table->timestamp('expires_at', 3);
+                $table->timestamp('expires_at', 3)->useCurrent();
                 $table->timestamp('captured_at', 3)->nullable();
                 $table->timestamp('released_at', 3)->nullable();
                 $table->timestamps(3);
@@ -57,7 +57,7 @@ return new class extends Migration {
                 $table->string('reference', 191)->unique(); // the caller's idempotency key
                 $table->string('actor', 64);
                 $table->string('reason', 191)->nullable();
-                $table->timestamp('created_at', 3);
+                $table->timestamp('created_at', 3)->useCurrent();
 
                 $table->index('redemption_id', 'avoucher_credits_redemption');
             });
@@ -69,7 +69,7 @@ return new class extends Migration {
                 $table->bigIncrements('id');
                 $table->string('scope', 8); // session|ip
                 $table->char('key_hash', 64);
-                $table->timestamp('created_at', 3);
+                $table->timestamp('created_at', 3)->useCurrent();
 
                 $table->index(['scope', 'key_hash', 'created_at'], 'avoucher_attempts_key');
             });
