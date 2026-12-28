@@ -35,7 +35,7 @@ class PromoStatsCommand extends Command
             $row['max_uses_per_customer'] ?? '-',
             implode(', ', $row['given']) ?: '-',
             $row['test_orders'],
-            ($row['starts_at'] ?? '…') . ' - ' . ($row['ends_at'] ?? '…'),
+            ($row['starts_at'] ?? '…') . ' - ' . ($row['ends_at'] ?? '…') . ($row['starts_at'] === null && $row['ends_at'] === null ? '' : ' ' . $row['day_zone']),
         ], $rows));
 
         foreach ($rows as $row) {

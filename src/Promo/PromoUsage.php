@@ -4,6 +4,8 @@ namespace Elcreator\aVoucher\Promo;
 
 use Carbon\Carbon;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\Lease;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -63,8 +65,8 @@ final class PromoUsage
                 'status' => self::RESERVED,
                 'customer_key' => $customerKey,
                 'session_hash' => $sessionHash,
-                'expires_at' => $now->copy()->addMinutes($minutes),
-                'created_at' => $now,
+                ...Lease::columns($now->copy()->addMinutes($minutes)),
+                ...SiteZone::event('created', $now),
                 'updated_at' => $now,
             ]);
             $this->journal->record($codeId, 'promo_reserved', Journal::SYSTEM, ['use' => $uuid, 'promotion' => (int) $promotion->id]);
@@ -90,7 +92,7 @@ final class PromoUsage
             throw new PromoRefused(PromoRedeemer::INVALID);
         }
 
-        if ($row->status === self::RESERVED && Carbon::parse($row->expires_at)->isPast()) {
+        if ($row->status === self::RESERVED && Lease::over($row)) {
             $this->release($uuid, self::EXPIRED);
             $row = $this->find($uuid);
         }
@@ -108,13 +110,14 @@ final class PromoUsage
                 $this->moveCustomer($row, $customerKey, $limit);
             }
 
+            $now = Carbon::now();
             $updated = DB::table('avoucher_promo_uses')->where('id', $row->id)->where('status', self::RESERVED)->update([
                 'customer_key' => $customerKey,
                 'discount_minor' => $discountMinor,
                 'currency' => strtoupper($currency),
                 'order_ref' => $orderRef === null || $orderRef === '' ? null : mb_substr($orderRef, 0, 191),
-                'expires_at' => Carbon::now()->addMinutes($minutes),
-                'updated_at' => Carbon::now(),
+                ...Lease::columns($now->copy()->addMinutes($minutes)),
+                'updated_at' => $now,
             ]);
 
             if ($updated !== 1) {
@@ -154,7 +157,8 @@ final class PromoUsage
                     'order_local_id' => mb_substr($orderLocalId, 0, 64),
                     'environment' => $environment,
                     'expires_at' => null,
-                    'attached_at' => $now,
+                    'expires_ts' => null,
+                    ...SiteZone::event('attached', $now),
                     'updated_at' => $now,
                 ]);
 
@@ -224,13 +228,13 @@ final class PromoUsage
     /** Expires reservations past their time, of one promotion or (in batches) of all; returns how many. */
     public function sweep(?int $promotionId = null, int $limit = 200): int
     {
-        $uuids = DB::table('avoucher_promo_uses')->where('status', self::RESERVED)->where('expires_at', '<', Carbon::now())
+        $rows = Lease::whereMaybeOver(DB::table('avoucher_promo_uses')->where('status', self::RESERVED))
             ->when($promotionId !== null, static fn ($q) => $q->where('promotion_id', $promotionId))
-            ->orderBy('id')->limit($limit)->pluck('uuid')->all();
+            ->orderBy('id')->limit($limit)->get(['uuid', 'expires_at', 'expires_ts', 'day_zone'])->all();
         $expired = 0;
 
-        foreach ($uuids as $uuid) {
-            $expired += $this->transition((string) $uuid, [self::RESERVED], self::EXPIRED) ? 1 : 0;
+        foreach ($rows as $row) {
+            $expired += Lease::over($row) && $this->transition((string) $row->uuid, [self::RESERVED], self::EXPIRED) ? 1 : 0;
         }
 
         return $expired;
@@ -290,8 +294,8 @@ final class PromoUsage
             $done = DB::transaction(function () use ($row, $to): bool {
                 $now = Carbon::now();
                 $stamp = match ($to) {
-                    self::USED => ['used_at' => $now],
-                    self::RELEASED, self::EXPIRED, self::CANCELLED => ['released_at' => $now],
+                    self::USED => SiteZone::event('used', $now),
+                    self::RELEASED, self::EXPIRED, self::CANCELLED => SiteZone::event('released', $now),
                     default => [],
                 };
                 $flipped = DB::table('avoucher_promo_uses')->where('id', $row->id)->where('status', $row->status)

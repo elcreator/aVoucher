@@ -7,6 +7,8 @@ use Elcreator\aVoucher\Accounting\LiabilityLedger;
 use Elcreator\aVoucher\Accounting\Movement;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\Lease;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -74,8 +76,8 @@ final class GiftCardBalance
                     'held_minor' => $available,
                     'currency' => (string) $card->currency,
                     'session_hash' => $sessionHash,
-                    'expires_at' => $expires,
-                    'created_at' => $now,
+                    ...Lease::columns($expires),
+                    ...SiteZone::event('created', $now),
                     'updated_at' => $now,
                 ]);
                 $this->journal->record($codeId, 'reserved', Journal::SYSTEM, ['redemption' => $uuid, 'amount_minor' => $available, 'currency' => (string) $card->currency]);
@@ -114,7 +116,7 @@ final class GiftCardBalance
                 continue;
             }
 
-            if (Carbon::parse($row->expires_at)->isPast()) {
+            if (Lease::over($row)) {
                 $this->release($uuid, self::EXPIRED);
                 continue;
             }
@@ -140,7 +142,7 @@ final class GiftCardBalance
         return DB::transaction(function () use ($row, $status): bool {
             $now = Carbon::now();
             $flipped = DB::table('avoucher_redemptions')->where('id', $row->id)->where('status', self::HELD)
-                ->update(['status' => $status, 'released_at' => $now, 'updated_at' => $now]);
+                ->update(['status' => $status, 'updated_at' => $now] + SiteZone::event('released', $now));
 
             if ($flipped !== 1) {
                 return false;
@@ -156,13 +158,13 @@ final class GiftCardBalance
     /** Expires holds past their time, of one card or (in batches) of all; returns how many. */
     public function sweep(?int $codeId = null, int $limit = 200): int
     {
-        $uuids = DB::table('avoucher_redemptions')->where('status', self::HELD)->where('expires_at', '<', Carbon::now())
+        $rows = Lease::whereMaybeOver(DB::table('avoucher_redemptions')->where('status', self::HELD))
             ->when($codeId !== null, static fn ($q) => $q->where('code_id', $codeId))
-            ->orderBy('id')->limit($limit)->pluck('uuid')->all();
+            ->orderBy('id')->limit($limit)->get(['uuid', 'expires_at', 'expires_ts', 'day_zone'])->all();
         $expired = 0;
 
-        foreach ($uuids as $uuid) {
-            $expired += $this->release((string) $uuid, self::EXPIRED) ? 1 : 0;
+        foreach ($rows as $row) {
+            $expired += Lease::over($row) && $this->release((string) $row->uuid, self::EXPIRED) ? 1 : 0;
         }
 
         return $expired;
@@ -184,7 +186,7 @@ final class GiftCardBalance
             return null;
         }
 
-        if (Carbon::parse($row->expires_at)->isPast()) {
+        if (Lease::over($row)) {
             $this->release($uuid, self::EXPIRED);
 
             return null;
@@ -229,7 +231,7 @@ final class GiftCardBalance
                     'order_source' => mb_substr($orderSource, 0, 32),
                     'order_local_id' => mb_substr($orderLocalId, 0, 64),
                     'ledger_kind' => $kind,
-                    'captured_at' => $now,
+                    ...SiteZone::event('captured', $now),
                 ]);
 
                 $movement = $this->liabilities->record((int) $row->code_id, Movement::REDEMPTION, -$amount, 'redemption:' . $row->uuid, (int) $card->balance_minor,

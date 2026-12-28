@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\Support;
 
+use Carbon\CarbonInterface;
 use EvolutionCMS\Support\SiteTimezone;
 
 /**
@@ -17,6 +18,16 @@ final class SiteZone
     public static function name(): string
     {
         return SiteTimezone::resolve(function_exists('evo') ? evo()->getConfig('site_timezone') : null);
+    }
+
+    /**
+     * The columns of an event recorded now: the site's wall time, the moment, and the zone the row keeps.
+     *
+     * @return array<string, CarbonInterface|int|string>
+     */
+    public static function event(string $name, CarbonInterface $at): array
+    {
+        return [$name . '_at' => $at, $name . '_ts' => $at->getTimestamp(), 'day_zone' => self::name(), 'day_zone_from' => self::RECORDED];
     }
 
     /** The zone kept with the row, else the website's. */

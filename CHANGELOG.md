@@ -21,6 +21,17 @@
   `assumed`. `avoucher:promo:stats` names promotions whose old time falls in the hour repeated in autumn.
 - Changed: `avoucher.giftcards` adds `valid_until` (the printed day), and the promotion tools add `time_zone`, `time_note`
   and `unclear_times`. `PromoRepository::stats()` gives `starts_at` and `ends_at` with their offset.
+- Fixed: checkout holds of gift cards and promo code reservations end at a moment (`expires_ts`, seconds since 1970 UTC), so
+  they are freed neither early nor late when the clocks go back or `site_timezone` changes. Where only the older `expires_at`
+  is there or was changed, the later moment it can mean counts.
+- Fixed: a liability movement keeps the zone it was recorded in, so a change of `site_timezone` no longer changes its
+  `occurred_at` and `payload_hash`. Hashes of existing movements stay as they are; the payload has no new keys.
+- Added: `created_ts`, `captured_ts`, `released_ts`, `attached_ts` and `used_ts` on redemptions and promo uses, with
+  `day_zone`, the zone of the row's latest event; new movements of every kind have `occurred_ts`. The older columns are
+  still written. **Upgrade note: stop the workers and put the site in maintenance, update, run migration
+  `2026_12_28_000001_add_avoucher_event_moments`, start again.** Existing rows get the present `site_timezone`, marked
+  `assumed`, and no moment: they are read from the older column in that zone.
+- Changed: `avoucher:promo:stats` names the time zone of a promotion's window.
 - Added: voucher treatments. A manager approves how gift cards are treated (`single_purpose`, `multi_purpose`,
   `promotional`, `customer_credit`) per issuing entity and SKU from a day on, with the reason; a new card is classified by
   the rule in force, or stays `unknown` for review. Nothing is assumed: without a rule every card is `unknown`.
