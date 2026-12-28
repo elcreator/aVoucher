@@ -116,7 +116,10 @@ final class PromoUsage
                 'discount_minor' => $discountMinor,
                 'currency' => strtoupper($currency),
                 'order_ref' => $orderRef === null || $orderRef === '' ? null : mb_substr($orderRef, 0, 191),
+                // The older column of the new limit is in the website's zone of now.
                 ...Lease::columns($now->copy()->addMinutes($minutes)),
+                'day_zone' => SiteZone::name(),
+                'day_zone_from' => SiteZone::RECORDED,
                 'updated_at' => $now,
             ]);
 
@@ -228,13 +231,12 @@ final class PromoUsage
     /** Expires reservations past their time, of one promotion or (in batches) of all; returns how many. */
     public function sweep(?int $promotionId = null, int $limit = 200): int
     {
-        $rows = Lease::whereMaybeOver(DB::table('avoucher_promo_uses')->where('status', self::RESERVED))
-            ->when($promotionId !== null, static fn ($q) => $q->where('promotion_id', $promotionId))
-            ->orderBy('id')->limit($limit)->get(['uuid', 'expires_at', 'expires_ts', 'day_zone'])->all();
+        $rows = Lease::overdue(DB::table('avoucher_promo_uses')->where('status', self::RESERVED)
+            ->when($promotionId !== null, static fn ($q) => $q->where('promotion_id', $promotionId)), $limit);
         $expired = 0;
 
         foreach ($rows as $row) {
-            $expired += Lease::over($row) && $this->transition((string) $row->uuid, [self::RESERVED], self::EXPIRED) ? 1 : 0;
+            $expired += $this->transition((string) $row->uuid, [self::RESERVED], self::EXPIRED) ? 1 : 0;
         }
 
         return $expired;

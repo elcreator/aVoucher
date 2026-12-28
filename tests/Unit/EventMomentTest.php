@@ -203,6 +203,55 @@ it('follows a reservation an older worker extended in the older column alone', f
     expect($usage->sweep())->toBe(1);
 });
 
+it('ends a reservation on time that was confirmed after the site moved west', function () {
+    avoucherZone('Pacific/Auckland');
+    $from = avoucherAt('2026-12-01T12:00:00Z');
+    [, $use] = avoucherReserved();
+    avoucherZone('America/New_York');
+    avoucherAt('@' . ($from + 60));
+    $usage = app(PromoUsage::class);
+    $usage->confirm($use->uuid, null, 'customer', 100, 'EUR', 30);
+
+    avoucherAt('@' . ($from + 60 + 1799));
+    expect($usage->sweep())->toBe(0);
+    avoucherAt('@' . ($from + 60 + 1801));
+    expect($usage->sweep())->toBe(1);
+});
+
+it('frees older rows without a moment on time after the site moved', function (string $before, string $after) {
+    avoucherZone($before);
+    $from = avoucherAt('2026-12-01T12:00:00Z');
+    avoucherHeld();
+    avoucherReserved();
+
+    foreach (['avoucher_redemptions', 'avoucher_promo_uses'] as $table) {
+        DB::table($table)->update(['expires_ts' => null, 'day_zone_from' => 'assumed']);
+    }
+
+    avoucherZone($after);
+    avoucherAt('@' . ($from + 1799));
+    expect(app(GiftCardBalance::class)->sweep())->toBe(0)->and(app(PromoUsage::class)->sweep())->toBe(0);
+    avoucherAt('@' . ($from + 1801));
+    expect(app(GiftCardBalance::class)->sweep())->toBe(1)->and(app(PromoUsage::class)->sweep())->toBe(1);
+})->with(['west' => ['Pacific/Auckland', 'America/New_York'], 'east' => ['America/New_York', 'Pacific/Auckland']]);
+
+it('frees what is over behind a full page of rows that only looked so', function () {
+    avoucherZone('Europe/Bratislava');
+    $from = avoucherAt('2026-12-01T12:00:00Z');
+    [, $last] = avoucherReserved();
+    $row = (array) DB::table('avoucher_promo_uses')->first();
+    // Extended by an older worker in the older column alone.
+    $held = array_map(static fn (int $i) => ['id' => $i + 1, 'uuid' => (string) Illuminate\Support\Str::uuid(), 'expires_at' => '2026-12-02 12:00:00'] + $row, range(1, 200));
+    DB::table('avoucher_promo_uses')->where('id', $row['id'])->update(['id' => 900]);
+    foreach (array_chunk($held, 20) as $chunk) {
+        DB::table('avoucher_promo_uses')->insert($chunk);
+    }
+    avoucherAt('@' . ($from + 1801));
+
+    expect(app(PromoUsage::class)->sweep(null, 5))->toBe(1)
+        ->and(app(PromoUsage::class)->find($last->uuid)->status)->toBe('expired');
+});
+
 it('keeps the moment and zone of each event of a redemption and a promo use', function () {
     avoucherZone('Europe/Bratislava');
     $held = avoucherAt('2026-10-25T01:30:00Z');

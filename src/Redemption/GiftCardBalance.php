@@ -158,13 +158,12 @@ final class GiftCardBalance
     /** Expires holds past their time, of one card or (in batches) of all; returns how many. */
     public function sweep(?int $codeId = null, int $limit = 200): int
     {
-        $rows = Lease::whereMaybeOver(DB::table('avoucher_redemptions')->where('status', self::HELD))
-            ->when($codeId !== null, static fn ($q) => $q->where('code_id', $codeId))
-            ->orderBy('id')->limit($limit)->get(['uuid', 'expires_at', 'expires_ts', 'day_zone'])->all();
+        $rows = Lease::overdue(DB::table('avoucher_redemptions')->where('status', self::HELD)
+            ->when($codeId !== null, static fn ($q) => $q->where('code_id', $codeId)), $limit);
         $expired = 0;
 
         foreach ($rows as $row) {
-            $expired += Lease::over($row) && $this->release((string) $row->uuid, self::EXPIRED) ? 1 : 0;
+            $expired += $this->release((string) $row->uuid, self::EXPIRED) ? 1 : 0;
         }
 
         return $expired;

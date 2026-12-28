@@ -13,6 +13,10 @@ use Illuminate\Database\Query\Builder;
  */
 final class Lease
 {
+    /** From UTC-12 to UTC+14: how far two local times of one moment can be apart. */
+    private const ZONES_APART_SECONDS = 26 * 3600;
+    private const PAGE = 200;
+
     /** @return array{expires_at: CarbonInterface, expires_ts: int} */
     public static function columns(CarbonInterface $until): array
     {
@@ -47,12 +51,33 @@ final class Lease
         return $until !== null && Carbon::now()->getTimestamp() > $until;
     }
 
-    /** Rows that may be over; over() decides each. */
-    public static function whereMaybeOver(Builder $query): Builder
+    /**
+     * The first $limit rows that are over, by id. The query only narrows them: a local time alone may be in another zone
+     * than the website's of now. Rows that turn out to hold do not count, so they never keep later ones from being freed.
+     *
+     * @return list<object>
+     */
+    public static function overdue(Builder $query, int $limit): array
     {
         $now = Carbon::now();
+        $query->where(static fn (Builder $q) => $q->where('expires_ts', '<', $now->getTimestamp())
+            ->orWhere(static fn (Builder $q) => $q->whereNull('expires_ts')->where('expires_at', '<', $now->copy()->addSeconds(self::ZONES_APART_SECONDS))))
+            ->orderBy('id')->limit(self::PAGE);
+        $found = [];
+        $after = 0;
 
-        return $query->where(static fn (Builder $q) => $q->where('expires_ts', '<', $now->getTimestamp())
-            ->orWhere(static fn (Builder $q) => $q->whereNull('expires_ts')->where('expires_at', '<', $now)));
+        do {
+            $page = (clone $query)->where('id', '>', $after)->get(['id', 'uuid', 'expires_at', 'expires_ts', 'day_zone']);
+
+            foreach ($page as $row) {
+                $after = (int) $row->id;
+
+                if (self::over($row) && count($found) < $limit) {
+                    $found[] = $row;
+                }
+            }
+        } while (count($found) < $limit && $page->count() === self::PAGE);
+
+        return $found;
     }
 }
