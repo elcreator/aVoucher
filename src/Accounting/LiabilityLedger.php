@@ -250,9 +250,16 @@ final class LiabilityLedger
     {
         $zone = SiteZone::of($row);
         $wall = Carbon::parse($row->occurred_at, $zone);
-        $at = isset($row->occurred_ts, $row->day_zone) ? Carbon::createFromTimestamp((int) $row->occurred_ts, $zone) : $wall;
 
-        return $at->format('Y-m-d\TH:i:s.') . $wall->format('v') . $at->format('P');
+        if (!isset($row->occurred_ts, $row->day_zone)) {
+            return $wall->format('Y-m-d\TH:i:s.vP');
+        }
+
+        $at = Carbon::createFromTimestamp((int) $row->occurred_ts, $zone);
+        // A server may have replaced the older column (see the ON UPDATE migration): then it is another time's fraction.
+        $same = $at->format('Y-m-d H:i:s') === $wall->format('Y-m-d H:i:s');
+
+        return $at->format('Y-m-d\TH:i:s.') . ($same ? $wall->format('v') : '000') . $at->format('P');
     }
 
     /** @return array{account: string, tax_code: string|null}|null the configured mapping; never one for an unknown treatment */

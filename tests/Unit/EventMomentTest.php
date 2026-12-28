@@ -98,6 +98,10 @@ it('keeps the fraction of the older column beside whole seconds', function () {
 
     // The first 02:30 of that night; the wall time alone reads as the second.
     expect(app(LiabilityLedger::class)->payload($row)['occurred_at'])->toBe('2026-10-25T02:30:00.123+02:00');
+
+    // Replaced by the server while the row was numbered: not the fraction of this moment.
+    $row->occurred_at = '2026-11-02 09:15:00.456';
+    expect(app(LiabilityLedger::class)->payload($row)['occurred_at'])->toBe('2026-10-25T02:30:00.000+02:00');
 });
 
 it('records a movement with its moment and zone, and hashes it alike after the site moved', function (string $zone, string $moment, string $day) {
