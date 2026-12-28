@@ -142,7 +142,7 @@ final class GiftCardBalance
         return DB::transaction(function () use ($row, $status): bool {
             $now = Carbon::now();
             $flipped = DB::table('avoucher_redemptions')->where('id', $row->id)->where('status', self::HELD)
-                ->update(['status' => $status, 'updated_at' => $now] + SiteZone::event('released', $now));
+                ->update(['status' => $status, 'updated_at' => $now] + SiteZone::next($row, 'released', $now));
 
             if ($flipped !== 1) {
                 return false;
@@ -230,7 +230,7 @@ final class GiftCardBalance
                     'order_source' => mb_substr($orderSource, 0, 32),
                     'order_local_id' => mb_substr($orderLocalId, 0, 64),
                     'ledger_kind' => $kind,
-                    ...SiteZone::event('captured', $now),
+                    ...SiteZone::next($row, 'captured', $now),
                 ]);
 
                 $movement = $this->liabilities->record((int) $row->code_id, Movement::REDEMPTION, -$amount, 'redemption:' . $row->uuid, (int) $card->balance_minor,

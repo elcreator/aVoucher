@@ -252,6 +252,31 @@ it('frees what is over behind a full page of rows that only looked so', function
         ->and(app(PromoUsage::class)->find($last->uuid)->status)->toBe('expired');
 });
 
+it('keeps what an older row says about its earlier events when the site moved', function (string $created, ?string $moment, string $zone) {
+    avoucherZone('Europe/Bratislava');
+    avoucherAt('2026-12-01T12:00:00Z');
+    $hold = avoucherHeld();
+    [, $use] = avoucherReserved();
+
+    foreach (['avoucher_redemptions', 'avoucher_promo_uses'] as $table) {
+        DB::table($table)->update(['created_at' => $created, 'created_ts' => null, 'day_zone_from' => 'assumed']);
+    }
+
+    avoucherZone('America/New_York');
+    app(GiftCardBalance::class)->release($hold->uuid);
+    app(PromoUsage::class)->attach($use->uuid, 'scommerce', '1', 'live');
+
+    foreach (['avoucher_redemptions' => 'released_ts', 'avoucher_promo_uses' => 'attached_ts'] as $table => $event) {
+        $row = DB::table($table)->first();
+        expect($row->created_ts === null ? null : (int) $row->created_ts)->toBe($moment === null ? null : Carbon::parse($moment)->getTimestamp())
+            ->and($row->day_zone)->toBe($zone)
+            ->and((int) $row->{$event})->toBe(Carbon::now()->getTimestamp());
+    }
+})->with([
+    'a time that happened once' => ['2026-12-01 12:30:00', '2026-12-01T11:30:00Z', 'America/New_York'],
+    'the hour repeated in autumn' => ['2026-10-25 02:30:00', null, 'Europe/Bratislava'],
+]);
+
 it('keeps the moment and zone of each event of a redemption and a promo use', function () {
     avoucherZone('Europe/Bratislava');
     $held = avoucherAt('2026-10-25T01:30:00Z');

@@ -30,6 +30,37 @@ final class SiteZone
         return [$name . '_at' => $at, $name . '_ts' => $at->getTimestamp(), 'day_zone' => self::name(), 'day_zone_from' => self::RECORDED];
     }
 
+    /**
+     * event() for a row that has earlier events. Those without a moment are read in the zone the row keeps, so before that
+     * is replaced they get theirs; one in the hour repeated in autumn cannot, and the row keeps its zone.
+     *
+     * @return array<string, CarbonInterface|int|string>
+     */
+    public static function next(object $row, string $name, CarbonInterface $at): array
+    {
+        $columns = self::event($name, $at);
+
+        if (self::of($row) === $columns['day_zone']) {
+            return $columns;
+        }
+
+        foreach (['created', 'attached', 'used', 'captured', 'released'] as $earlier) {
+            if ($earlier === $name || ($row->{$earlier . '_at'} ?? null) === null || isset($row->{$earlier . '_ts'})) {
+                continue;
+            }
+
+            $moments = self::moments(substr((string) $row->{$earlier . '_at'}, 0, 19), self::of($row));
+
+            if (count($moments) === 1) {
+                $columns[$earlier . '_ts'] = $moments[0];
+            } else {
+                unset($columns['day_zone'], $columns['day_zone_from']);
+            }
+        }
+
+        return $columns;
+    }
+
     /** The zone kept with the row, else the website's. */
     public static function of(object $row): string
     {

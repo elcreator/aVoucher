@@ -116,10 +116,8 @@ final class PromoUsage
                 'discount_minor' => $discountMinor,
                 'currency' => strtoupper($currency),
                 'order_ref' => $orderRef === null || $orderRef === '' ? null : mb_substr($orderRef, 0, 191),
-                // The older column of the new limit is in the website's zone of now.
-                ...Lease::columns($now->copy()->addMinutes($minutes)),
-                'day_zone' => SiteZone::name(),
-                'day_zone_from' => SiteZone::RECORDED,
+                // The row keeps its zone, and the older column is read in it.
+                ...Lease::columns($now->copy()->setTimezone(SiteZone::of($row))->addMinutes($minutes)),
                 'updated_at' => $now,
             ]);
 
@@ -161,7 +159,7 @@ final class PromoUsage
                     'environment' => $environment,
                     'expires_at' => null,
                     'expires_ts' => null,
-                    ...SiteZone::event('attached', $now),
+                    ...SiteZone::next($row, 'attached', $now),
                     'updated_at' => $now,
                 ]);
 
@@ -296,8 +294,8 @@ final class PromoUsage
             $done = DB::transaction(function () use ($row, $to): bool {
                 $now = Carbon::now();
                 $stamp = match ($to) {
-                    self::USED => SiteZone::event('used', $now),
-                    self::RELEASED, self::EXPIRED, self::CANCELLED => SiteZone::event('released', $now),
+                    self::USED => SiteZone::next($row, 'used', $now),
+                    self::RELEASED, self::EXPIRED, self::CANCELLED => SiteZone::next($row, 'released', $now),
                     default => [],
                 };
                 $flipped = DB::table('avoucher_promo_uses')->where('id', $row->id)->where('status', $row->status)
