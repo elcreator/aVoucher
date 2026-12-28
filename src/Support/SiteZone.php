@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\Support;
 
+use Carbon\CarbonInterface;
 use EvolutionCMS\Support\SiteTimezone;
 
 /**
@@ -17,6 +18,47 @@ final class SiteZone
     public static function name(): string
     {
         return SiteTimezone::resolve(function_exists('evo') ? evo()->getConfig('site_timezone') : null);
+    }
+
+    /**
+     * The columns of an event recorded now: the site's wall time, the moment, and the zone the row keeps.
+     *
+     * @return array<string, CarbonInterface|int|string>
+     */
+    public static function event(string $name, CarbonInterface $at): array
+    {
+        return [$name . '_at' => $at, $name . '_ts' => $at->getTimestamp(), 'day_zone' => self::name(), 'day_zone_from' => self::RECORDED];
+    }
+
+    /**
+     * event() for a row that has earlier events. Those without a moment are read in the zone the row keeps, so before that
+     * is replaced they get theirs; one in the hour repeated in autumn cannot, and the row keeps its zone.
+     *
+     * @return array<string, CarbonInterface|int|string>
+     */
+    public static function next(object $row, string $name, CarbonInterface $at): array
+    {
+        $columns = self::event($name, $at);
+
+        if (self::of($row) === $columns['day_zone']) {
+            return $columns;
+        }
+
+        foreach (['created', 'attached', 'used', 'captured', 'released'] as $earlier) {
+            if ($earlier === $name || ($row->{$earlier . '_at'} ?? null) === null || isset($row->{$earlier . '_ts'})) {
+                continue;
+            }
+
+            $moments = self::moments(substr((string) $row->{$earlier . '_at'}, 0, 19), self::of($row));
+
+            if (count($moments) === 1) {
+                $columns[$earlier . '_ts'] = $moments[0];
+            } else {
+                unset($columns['day_zone'], $columns['day_zone_from']);
+            }
+        }
+
+        return $columns;
     }
 
     /** The zone kept with the row, else the website's. */

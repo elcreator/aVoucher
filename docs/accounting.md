@@ -148,6 +148,8 @@ each with a `sequence` for the consumer's cursor and a `payload_hash`. Test move
 Call it outside a database transaction. A movement gets its `sequence` when `since()` first sees it committed, so one
 whose transaction commits late still comes after the cursor; until then it shows `sequence: null` elsewhere (a card's
 movements). The `payload_hash` leaves `sequence` out, so numbering does not change it.
+`occurred_at` is given in the zone kept with the movement (`day_zone`), so neither it nor the hash changes when the site's
+time zone does. Movements from before that zone was kept have the zone the site had at the update, marked `assumed`.
 
 | `role` | Meaning |
 | --- | --- |

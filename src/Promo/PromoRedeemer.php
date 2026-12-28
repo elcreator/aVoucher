@@ -2,13 +2,13 @@
 
 namespace Elcreator\aVoucher\Promo;
 
-use Carbon\Carbon;
 use Elcreator\aVoucher\Codes\CodeRepository;
 use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\Keys;
 use Elcreator\aVoucher\Hooks\CodeRejected;
 use Elcreator\aVoucher\Redemption\AttemptLimiter;
 use Elcreator\aVoucher\Redemption\CheckoutSession;
+use Elcreator\aVoucher\Support\Lease;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -170,7 +170,7 @@ final class PromoRedeemer
         foreach ($ids as $uuid) {
             $use = $this->usage->find($uuid);
 
-            if ($use !== null && $use->status === PromoUsage::RESERVED && Carbon::parse($use->expires_at)->isPast()) {
+            if ($use !== null && $use->status === PromoUsage::RESERVED && Lease::over($use)) {
                 $this->usage->release($uuid, PromoUsage::EXPIRED);
                 $use = $this->usage->find($uuid);
             }

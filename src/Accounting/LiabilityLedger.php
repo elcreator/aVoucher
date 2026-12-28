@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\Journal;
+use Elcreator\aVoucher\Support\SiteZone;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -31,7 +32,7 @@ final class LiabilityLedger
      * `$balanceBeforeMinor` is the card's balance before the change: it opens the ledger of a card
      * issued before movements were kept.
      * `$dayZone` is for a change dated on a day of the card itself (its expiry): the zone `$at`, in whole seconds, is
-     * given in. Both are kept, so a later change of the site's zone moves neither.
+     * given in; otherwise the site's. Both are kept, so a later change of the site's zone moves neither.
      *
      * @param array{redemption?: string|null, credit?: string|null, order_source?: string|null, order_local_id?: string|null} $links
      */
@@ -236,13 +237,29 @@ final class LiabilityLedger
             'credit' => $row->credit_uuid === null ? null : (string) $row->credit_uuid,
             'order' => $row->order_local_id === null ? null : ['source' => (string) $row->order_source, 'id' => (string) $row->order_local_id],
             // Its date is the day it counts on.
-            'occurred_at' => (isset($row->occurred_ts, $row->day_zone) ? Carbon::createFromTimestamp((int) $row->occurred_ts, $row->day_zone)
-                : Carbon::parse($row->occurred_at))->format('Y-m-d\TH:i:s.vP'),
+            'occurred_at' => self::occurredAt($row),
         ];
         // The sequence is where the consumer read it, not content: a movement read before it was numbered hashes the same.
         $payload['payload_hash'] = hash('sha256', json_encode(array_diff_key($payload, ['sequence' => true]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 
         return $payload;
+    }
+
+    /** Part of `payload_hash`: in the kept zone, with the fraction of the older column, which `occurred_ts` does not have. */
+    private static function occurredAt(object $row): string
+    {
+        $zone = SiteZone::of($row);
+        $wall = Carbon::parse($row->occurred_at, $zone);
+
+        if (!isset($row->occurred_ts, $row->day_zone)) {
+            return $wall->format('Y-m-d\TH:i:s.vP');
+        }
+
+        $at = Carbon::createFromTimestamp((int) $row->occurred_ts, $zone);
+        // A server may have replaced the older column (see the ON UPDATE migration): then it is another time's fraction.
+        $same = $at->format('Y-m-d H:i:s') === $wall->format('Y-m-d H:i:s');
+
+        return $at->format('Y-m-d\TH:i:s.') . ($same ? $wall->format('v') : '000') . $at->format('P');
     }
 
     /** @return array{account: string, tax_code: string|null}|null the configured mapping; never one for an unknown treatment */
@@ -287,11 +304,13 @@ final class LiabilityLedger
     private function card(int $codeId): ?object
     {
         return DB::table('avoucher_codes as c')->join('avoucher_gift_cards as g', 'g.code_id', '=', 'c.id')->where('c.id', $codeId)
-            ->select(['c.id', 'c.uuid', 'c.issuer', 'c.code_last4', 'g.environment', 'g.currency'])->first();
+            ->select(['c.id', 'c.uuid', 'c.issuer', 'c.code_last4', 'c.day_zone_from', 'g.environment', 'g.currency'])->first();
     }
 
     private function insert(object $card, string $kind, int $amountMinor, int $liabilityMinor, string $reference, array $links, string $actor, CarbonInterface $at, ?Classification $classification = null, ?string $dayZone = null): object
     {
+        $zone = $dayZone ?? SiteZone::name();
+        $at = $at->copy()->setTimezone($zone);
         $classification ??= $this->treatments->at((int) $card->id, $at->toDateString(), (string) $card->issuer);
         // A classification movement keeps the mappings of every kind; any other one its own.
         $mapping = $kind === Movement::CLASSIFICATION ? ($this->mappings[$classification->treatment] ?? null) : $this->mapping($classification->treatment, $kind);
@@ -315,8 +334,11 @@ final class LiabilityLedger
             'order_source' => isset($links['order_local_id']) ? mb_substr((string) ($links['order_source'] ?? ''), 0, 32) : null,
             'order_local_id' => isset($links['order_local_id']) ? mb_substr((string) $links['order_local_id'], 0, 64) : null,
             'actor' => mb_substr($actor === '' ? Journal::SYSTEM : $actor, 0, 64),
-            'occurred_at' => $at, // the wall time of its own zone
-        ] + ($dayZone === null ? [] : ['occurred_ts' => $at->getTimestamp(), 'day_zone' => $dayZone]);
+            'occurred_at' => $at, // the wall time of `day_zone`
+            'occurred_ts' => $at->getTimestamp(),
+            'day_zone' => $zone,
+            'day_zone_from' => $dayZone === null ? SiteZone::RECORDED : $card->day_zone_from,
+        ];
         $id = DB::table('avoucher_liability_movements')->insertGetId($row);
 
         return DB::table('avoucher_liability_movements')->where('id', $id)->first();
