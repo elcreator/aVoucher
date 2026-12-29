@@ -163,15 +163,24 @@ it('issues and mails the later orders of an event when the address of an earlier
         ->and(DB::table('avoucher_gift_cards')->where('order_local_id', '1002')->value('mailed_at'))->not->toBeNull();
 })->skip($noPackageMails, 'aFina without PackageMails');
 
-it('leaves no address of a recipient who is erased while the e-mail goes out', function (array $answers, string $outcome) {
-    avoucherShop($this->app, ...avoucherRecipientOrder(quantity: 1));
+it('leaves no address of a recipient who is erased while the e-mail goes out', function (array $answers, string $outcome, bool $mixed = false) {
+    avoucherShop($this->app, ...avoucherRecipientOrder(...$mixed ? ['buyer@example.test', 2] : ['ann@example.test', 1]));
+
+    if ($mixed) {
+        // The first card is the buyer's own, the second names the buyer as its recipient.
+        $this->cms->smtp = new AfinaFakeSmtp(['RCPT' => "451 later\r\n"]);
+        avoucherCaught(fn () => avoucherDeliver($this->app, avoucherCapture()));
+        DB::table('avoucher_recipients')->where('code_id', DB::table('avoucher_recipients')->min('code_id'))->delete();
+        DB::table(PackageMails::TABLE)->delete();
+    }
+
     $this->cms->smtp = new AfinaFakeSmtp($answers);
     $armed = true;
     // aFina looks at the marks after the sending and before it records.
-    DB::connection()->listen(static function ($query) use (&$armed) {
+    DB::connection()->listen(static function ($query) use (&$armed, $mixed) {
         if ($armed && str_contains($query->sql, 'afina_erasure_marks')) {
             $armed = false;
-            expect(avoucherEraseRun('ann@example.test')[0])->toBe(0);
+            expect(avoucherEraseRun($mixed ? 'buyer@example.test' : 'ann@example.test')[0])->toBe(0);
         }
     });
 
@@ -182,7 +191,7 @@ it('leaves no address of a recipient who is erased while the e-mail goes out', f
 
     expect($armed)->toBeFalse()->and(avoucherMailRows())->toHaveCount(1)
         ->and(avoucherMailRows()[0])->toMatchArray(['outcome' => $outcome, 'address_masked' => null, 'address_hash' => null]);
-})->with(['sent' => [[], 'sent'], 'refused' => [['RCPT' => "451 later\r\n"], 'failed']])->skip($noPackageMails, 'aFina without PackageMails');
+})->with(['sent' => [[], 'sent'], 'refused' => [['RCPT' => "451 later\r\n"], 'failed'], 'a card of the buyer first' => [[], 'sent', true]])->skip($noPackageMails, 'aFina without PackageMails');
 
 it('keeps a mailer the site bound', function () {
     $own = new AvoucherFakeMailer();

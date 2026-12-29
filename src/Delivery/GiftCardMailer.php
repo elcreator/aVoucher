@@ -73,7 +73,9 @@ final class GiftCardMailer
         foreach ($rows as $row) {
             $recipient = $this->recipients->forCode((int) $row->id);
             $to = $recipient?->email ?? $buyer ?? '';
-            $groups[$to] ??= ['rows' => [], 'recipient' => $recipient?->email !== null ? $recipient : null];
+            $groups[$to] ??= ['rows' => [], 'recipient' => $recipient?->email !== null ? $recipient : null, 'erasable' => false];
+            // The buyer may be the recipient of another card, whichever comes first.
+            $groups[$to]['erasable'] = $groups[$to]['erasable'] || $recipient?->email !== null;
             $groups[$to]['rows'][] = $row;
         }
 
@@ -94,7 +96,7 @@ final class GiftCardMailer
             // One address that fails must not keep the others from their cards.
             if (!$this->send((string) $to, $order, $environment, $group['rows'], $group['recipient'], $action)) {
                 $refused = true;
-                $group['recipient'] === null || $this->forgetErased((string) $to);
+                $group['erasable'] && $this->forgetErased((string) $to);
 
                 continue;
             }
@@ -105,7 +107,7 @@ final class GiftCardMailer
                 $this->journal->record($id, $action, $actor, ['to' => $group['recipient'] !== null ? 'recipient' : 'buyer']);
             }
 
-            $group['recipient'] === null || $this->forgetErased((string) $to);
+            $group['erasable'] && $this->forgetErased((string) $to);
             $sent += count($ids);
         }
 
