@@ -2,7 +2,10 @@
 
 namespace Elcreator\aVoucher\Delivery;
 
+use Elcreator\aFina\BuyerMail\BuyerMail;
+use Elcreator\aFina\BuyerMail\PackageMail;
 use Elcreator\aFina\Commerce\OrderSnapshot;
+use Elcreator\aFina\Documents\Issuers\OrderIdentity;
 use Elcreator\aVoucher\Codes\CodeStatus;
 use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\GiftCards\GiftCardRepository;
@@ -16,13 +19,18 @@ use Illuminate\Contracts\View\Factory as ViewFactory;
  * Emails the codes of an order: to the recipient a card names, else to the buyer's address read
  * from the order at send time (never stored). Sending is tracked apart from issuing: a card is
  * marked mailed only after the mail system took the message, so a failure is retried without
- * issuing anything, and a repeated event sends nothing.
+ * issuing anything, and a repeated event sends nothing. With the built-in mailer and an aFina that
+ * has PackageMails, the e-mail goes through aFina and shows in its log; a mailer the site bound is
+ * used as it is.
  */
 final class GiftCardMailer
 {
     public const VIEW = 'aVoucher::mail.giftcards';
 
-    /** @param \Closure(): array{name: string, url: string} $site */
+    /**
+     * @param \Closure(): array{name: string, url: string} $site
+     * @param (\Closure(): ?\Elcreator\aFina\BuyerMail\PackageMails)|null $afina
+     */
     public function __construct(
         private MailerInterface $mailer,
         private GiftCardRepository $cards,
@@ -33,6 +41,7 @@ final class GiftCardMailer
         private Journal $journal,
         private GiftCardSettings $settings,
         private \Closure $site,
+        private ?\Closure $afina = null,
     ) {
     }
 
@@ -67,6 +76,7 @@ final class GiftCardMailer
         }
 
         $sent = 0;
+        $refused = false;
 
         foreach ($groups as $to => $group) {
             $ids = array_map(static fn (object $row) => (int) $row->id, $group['rows']);
@@ -79,7 +89,13 @@ final class GiftCardMailer
                 continue;
             }
 
-            $this->send((string) $to, $order, $environment, $group['rows'], $group['recipient']);
+            // A refusal no retry helps must not keep the other addresses from their cards.
+            if (!$this->send((string) $to, $order, $environment, $group['rows'], $group['recipient'], $action)) {
+                $refused = true;
+
+                continue;
+            }
+
             $this->cards->markMailed($ids);
 
             foreach ($ids as $id) {
@@ -89,11 +105,18 @@ final class GiftCardMailer
             $sent += count($ids);
         }
 
+        if ($refused) {
+            throw self::failed();
+        }
+
         return $sent;
     }
 
-    /** @param list<object> $rows */
-    private function send(string $to, OrderSnapshot $order, string $environment, array $rows, ?Recipient $recipient): void
+    /**
+     * @param list<object> $rows
+     * @return bool false when aFina refused the message for good; every other failure throws
+     */
+    private function send(string $to, OrderSnapshot $order, string $environment, array $rows, ?Recipient $recipient, string $action): bool
     {
         $site = ($this->site)();
         $token = $this->links->token($order->source, $order->localId, $environment, $this->settings->guestLinkDays * 86400);
@@ -105,10 +128,51 @@ final class GiftCardMailer
             'linkDays' => $this->settings->guestLinkDays,
         ])->render();
 
-        try {
-            $this->mailer->send($to, (string) __('aVoucher::global.mail_subject', ['site' => $site['name']]), $html);
-        } catch (\RuntimeException $e) {
-            throw new IssueFailure(IssueFailure::MAIL_FAILED, 'The gift card email could not be sent; it is retried.', true, null, $e);
+        $subject = (string) __('aVoucher::global.mail_subject', ['site' => $site['name']]);
+        $afina = $this->mailer::class === EvoMailer::class && $this->afina !== null ? ($this->afina)() : null;
+
+        if ($afina === null) {
+            try {
+                $this->mailer->send($to, $subject, $html);
+            } catch (\RuntimeException $e) {
+                throw self::failed($e);
+            }
+
+            return true;
         }
+
+        try {
+            $identity = new OrderIdentity($environment, $order->source, $order->localId);
+        } catch (\InvalidArgumentException) {
+            $identity = null;
+        }
+
+        $outcome = $afina->send(new PackageMail(
+            package: 'aVoucher',
+            kind: $action === 'resent' ? 'giftcards_resend' : 'giftcards',
+            audience: $recipient !== null ? PackageMail::RECIPIENT : PackageMail::BUYER,
+            environment: $environment,
+            recipient: $to,
+            subject: $subject,
+            html: $html,
+            order: $identity,
+            reference: (string) $rows[0]->id, // the card row, never a code
+        ));
+
+        if ($outcome->status === BuyerMail::SENT) {
+            return true;
+        }
+
+        if ($outcome->status === BuyerMail::FAILED && !$outcome->retry) {
+            return false;
+        }
+
+        // An unclear answer is retried too: a second e-mail is better than a paid card that never arrives.
+        throw self::failed();
+    }
+
+    private static function failed(?\Throwable $previous = null): IssueFailure
+    {
+        return new IssueFailure(IssueFailure::MAIL_FAILED, 'The gift card email could not be sent; it is retried.', true, null, $previous);
     }
 }

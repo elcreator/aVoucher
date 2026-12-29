@@ -17,8 +17,11 @@ final class SubjectListener
     public const PACKAGE = 'aVoucher';
     public const LOCATION = 'avoucher_recipients';
 
-    /** @param \Closure(): RecipientData $data resolved only when a subject with an email is asked about */
-    public function __construct(private \Closure $data)
+    /**
+     * @param \Closure(): RecipientData $data resolved only when a subject with an email is asked about
+     * @param (\Closure(): ?\Elcreator\aFina\BuyerMail\PackageMails)|null $mails aFina's e-mail log
+     */
+    public function __construct(private \Closure $data, private ?\Closure $mails = null)
     {
     }
 
@@ -53,6 +56,12 @@ final class SubjectListener
             // Without an actor and a reason this throws; aFina then lists the package as failed.
             $answer['erased'] = $data->erase($email, is_string($payload['actor'] ?? null) ? $payload['actor'] : '',
                 is_string($payload['reason'] ?? null) ? $payload['reason'] : '', is_scalar($erasureId) ? (string) $erasureId : null);
+
+            // aFina's erasure, which gives its id, has removed the address from its log before asking. For
+            // another caller a failure here throws: the erasure is not done then.
+            if ((!is_scalar($erasureId) || (string) $erasureId === '') && $this->mails !== null) {
+                ($this->mails)()?->forget($email);
+            }
         }
 
         return $answer;

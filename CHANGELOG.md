@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed: with an aFina that has `PackageMails`, gift card e-mails of the built-in mailer go through aFina and show on
+  its E-mail tab, without codes, link or clear address. A mailer the site bound, or an older aFina, works as before.
+- Fixed: erasing a recipient (`avoucher:recipient:erase`, `evo.SubjectData`) removes the address from that log too.
+
 - Fixed: on MariaDB with `explicit_defaults_for_timestamp` off (the default up to 10.9) the server gave the first required time of several tables
   `ON UPDATE CURRENT_TIMESTAMP`, so a later update of the row replaced it by the present time: a liability movement got
   the time it was numbered as `occurred_at`, a redemption's `expires_at` moved when it was updated. **Upgrade:** run migration
