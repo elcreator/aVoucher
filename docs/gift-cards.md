@@ -197,9 +197,8 @@ already, and running it again finishes the job.
 `RecipientData::export()` returns what is held. Erasing the recipient data keeps the cards valid. No buyer email or
 name is stored apart from what aFina's e-mail log keeps (masked address and keyed hash).
 
-When something else than aFina's own erasure fires `evo.SubjectData` to erase and aVoucher holds recipient data for the
-address, it removes the address from the log too. A failure there is reported as a failed package; use the command above
-to finish.
+Whoever fires `evo.SubjectData` to erase, aVoucher removes the address from the log too, before and after its own data and
+also when it holds none. A failure there is reported as a failed package; repeat the erasure to finish.
 
 With aFina K30+, `afina:subject:find|export|erase --email=ann@example.com` covers aVoucher too: aVoucher answers the
 string event `evo.SubjectData` for the recipient data held under that email (see

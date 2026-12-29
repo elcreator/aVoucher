@@ -208,7 +208,7 @@ it('does not report success while the address cannot be looked for, and finishes
         ->and(avoucherMailRows()[0]['address_masked'])->toBeNull();
 })->skip($noPackageMails, 'aFina without PackageMails');
 
-it('clears the log for another caller of evo.SubjectData, not again within aFina\'s own erasure', function (mixed $erasureId, bool $cleared) {
+it('clears the log for every caller of evo.SubjectData', function (mixed $erasureId) {
     $this->app->make('config')->set('cms.settings.aFina.privacy.shared_subject', true);
     avoucherShop($this->app, ...avoucherRecipientOrder(quantity: 1));
     avoucherDeliver($this->app, avoucherCapture());
@@ -218,8 +218,35 @@ it('clears the log for another caller of evo.SubjectData, not again within aFina
         + ($erasureId === null ? [] : ['erasure_id' => $erasureId]));
 
     expect($answer['erased'])->toBe(1)
-        ->and(avoucherMailRows()[0]['address_masked'] === null)->toBe($cleared);
+        ->and(avoucherMailRows()[0]['address_masked'])->toBeNull();
 })->with([
-    'another caller' => [null, true],
-    'aFina\'s erasure' => ['11111111-2222-3333-4444-555555555555', false],
+    'another caller' => [null],
+    'aFina\'s erasure' => ['11111111-2222-3333-4444-555555555555'],
 ])->skip($noPackageMails, 'aFina without PackageMails');
+
+it('finishes the log when an erasure is repeated that failed at its end', function () {
+    $this->app->make('config')->set('cms.settings.aFina.privacy.shared_subject', true);
+    avoucherShop($this->app, ...avoucherRecipientOrder(quantity: 1));
+    avoucherDeliver($this->app, avoucherCapture());
+    $calls = 0;
+    $row = avoucherMailRows()[0];
+    $listener = new SubjectListener(fn () => $this->app->make(RecipientData::class), function () use (&$calls, $row) {
+        if (++$calls === 2) {
+            // An e-mail went out meanwhile, and the log cannot be reached.
+            DB::table(PackageMails::TABLE)->where('id', $row['id'])->update(['address_masked' => $row['address_masked'], 'address_hash' => $row['address_hash']]);
+
+            throw new RuntimeException('gone');
+        }
+
+        return AfinaMails::find($this->app);
+    });
+    $erase = ['action' => 'erase', 'subject' => ['email' => 'ann@example.test'], 'dry_run' => false, 'actor' => 'dpo', 'reason' => 'request', 'erasure_id' => 'x'];
+
+    expect(fn () => $listener($erase))->toThrow(RuntimeException::class)
+        ->and(DB::table('avoucher_recipients')->count())->toBe(0)
+        ->and(avoucherMailRows()[0]['address_masked'])->not->toBeNull();
+    $listener(['dry_run' => true] + $erase);
+    expect(avoucherMailRows()[0]['address_masked'])->not->toBeNull();
+    $listener($erase);
+    expect(avoucherMailRows()[0]['address_masked'])->toBeNull();
+})->skip($noPackageMails, 'aFina without PackageMails');
