@@ -13,7 +13,9 @@ use Elcreator\aVoucher\GiftCards\GiftCardSettings;
 use Elcreator\aVoucher\GiftCards\IssueFailure;
 use Elcreator\aVoucher\Privacy\Recipient;
 use Elcreator\aVoucher\Privacy\RecipientData;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\View\Factory as ViewFactory;
+use Psr\Log\LoggerInterface;
 
 /**
  * Emails the codes of an order: to the recipient a card names, else to the buyer's address read
@@ -89,9 +91,10 @@ final class GiftCardMailer
                 continue;
             }
 
-            // A refusal no retry helps must not keep the other addresses from their cards.
+            // One address that fails must not keep the others from their cards.
             if (!$this->send((string) $to, $order, $environment, $group['rows'], $group['recipient'], $action)) {
                 $refused = true;
+                $group['recipient'] === null || $this->forgetErased((string) $to);
 
                 continue;
             }
@@ -102,6 +105,7 @@ final class GiftCardMailer
                 $this->journal->record($id, $action, $actor, ['to' => $group['recipient'] !== null ? 'recipient' : 'buyer']);
             }
 
+            $group['recipient'] === null || $this->forgetErased((string) $to);
             $sent += count($ids);
         }
 
@@ -114,7 +118,7 @@ final class GiftCardMailer
 
     /**
      * @param list<object> $rows
-     * @return bool false when aFina refused the message for good; every other failure throws
+     * @return bool false when aFina did not send it, or cannot tell; a failure of another mailer throws
      */
     private function send(string $to, OrderSnapshot $order, string $environment, array $rows, ?Recipient $recipient, string $action): bool
     {
@@ -159,16 +163,26 @@ final class GiftCardMailer
             reference: (string) $rows[0]->id, // the card row, never a code
         ));
 
-        if ($outcome->status === BuyerMail::SENT) {
-            return true;
-        }
-
-        if ($outcome->status === BuyerMail::FAILED && !$outcome->retry) {
-            return false;
-        }
-
         // An unclear answer is retried too: a second e-mail is better than a paid card that never arrives.
-        throw self::failed();
+        return $outcome->status === BuyerMail::SENT;
+    }
+
+    /**
+     * A recipient erased while the e-mail was going out: aFina recorded the address after the erasure had cleared it. An
+     * erasure that ends later finds the record itself.
+     */
+    private function forgetErased(string $email): void
+    {
+        try {
+            if ($this->afina !== null && $this->recipients->count($email) === 0) {
+                ($this->afina)()?->forget($email);
+            }
+        } catch (\Throwable $e) {
+            // The e-mail is sent: this must not have it sent again.
+            $app = Container::getInstance();
+            $app->bound(LoggerInterface::class) && $app->make(LoggerInterface::class)
+                ->warning('aVoucher: the address of an erased recipient may be left in the e-mail log of aFina; repeat the erasure.', ['exception' => $e::class]);
+        }
     }
 
     private static function failed(?\Throwable $previous = null): IssueFailure

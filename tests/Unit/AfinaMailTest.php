@@ -151,6 +151,39 @@ it('still mails the other address when one is refused for good, and then fails a
         ->and(DB::table('avoucher_gift_cards')->where('code_id', $ids[1])->value('mailed_at'))->not->toBeNull();
 })->skip($noPackageMails, 'aFina without PackageMails');
 
+it('issues and mails the later orders of an event when the address of an earlier one is refused for good', function () {
+    avoucherShop($this->app, ...avoucherRecipientOrder('"a@b"@example.test', 1), ...[avoucherOrder([avoucherLine('GIFT-25')], '1002')]);
+    $event = avoucherCapture();
+    $payload = $event->payload;
+    $payload['allocations'][] = ['order_local_id' => '1002'] + $payload['allocations'][0];
+    $event = new Elcreator\aFina\Events\IntegrationEvent(...['payload' => $payload] + get_object_vars($event));
+
+    expect(avoucherCaught(fn () => avoucherDeliver($this->app, $event)))->toBeInstanceOf(RetryableIntegrationException::class)
+        ->and(DB::table('avoucher_gift_cards')->where('order_local_id', '1001')->value('mailed_at'))->toBeNull()
+        ->and(DB::table('avoucher_gift_cards')->where('order_local_id', '1002')->value('mailed_at'))->not->toBeNull();
+})->skip($noPackageMails, 'aFina without PackageMails');
+
+it('leaves no address of a recipient who is erased while the e-mail goes out', function (array $answers, string $outcome) {
+    avoucherShop($this->app, ...avoucherRecipientOrder(quantity: 1));
+    $this->cms->smtp = new AfinaFakeSmtp($answers);
+    $armed = true;
+    // aFina looks at the marks after the sending and before it records.
+    DB::connection()->listen(static function ($query) use (&$armed) {
+        if ($armed && str_contains($query->sql, 'afina_erasure_marks')) {
+            $armed = false;
+            expect(avoucherEraseRun('ann@example.test')[0])->toBe(0);
+        }
+    });
+
+    try {
+        avoucherDeliver($this->app, avoucherCapture());
+    } catch (RetryableIntegrationException) {
+    }
+
+    expect($armed)->toBeFalse()->and(avoucherMailRows())->toHaveCount(1)
+        ->and(avoucherMailRows()[0])->toMatchArray(['outcome' => $outcome, 'address_masked' => null, 'address_hash' => null]);
+})->with(['sent' => [[], 'sent'], 'refused' => [['RCPT' => "451 later\r\n"], 'failed']])->skip($noPackageMails, 'aFina without PackageMails');
+
 it('keeps a mailer the site bound', function () {
     $own = new AvoucherFakeMailer();
     $this->app->instance(MailerInterface::class, $own);

@@ -178,6 +178,7 @@ final class GiftCardSubscriber implements EventSubscriberInterface
     {
         $issued = $existing = $mailed = $awaiting = 0;
         $refusals = [];
+        $unmailed = null;
 
         foreach ($orderIds as $orderId) {
             try {
@@ -202,12 +203,23 @@ final class GiftCardSubscriber implements EventSubscriberInterface
 
                 $mailed += $this->settings->mail ? $this->mailer()->sendPending($order, $this->environment) : 0;
             } catch (IssueFailure $e) {
+                // An address no retry helps must not keep the other orders from their cards.
+                if ($e->errorCode === IssueFailure::MAIL_FAILED) {
+                    $unmailed ??= $e;
+
+                    continue;
+                }
+
                 if ($e->retryable) {
                     throw new RetryableIntegrationException($e->text(), null, $e);
                 }
 
                 $refusals[] = $e;
             }
+        }
+
+        if ($unmailed !== null) {
+            throw new RetryableIntegrationException($unmailed->text(), null, $unmailed);
         }
 
         if ($refusals !== []) {
