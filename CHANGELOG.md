@@ -7,6 +7,7 @@
   **Upgrade:** a mailer class put in place of EVO's `MODxMailer` is no longer used for these e-mails with such an aFina;
   bind your own `MailerInterface` to keep your own way of sending.
 - Fixed: erasing a recipient (`avoucher:recipient:erase`, `evo.SubjectData`) removes the address from that log too.
+- Fixed: when one payment paid several orders, an e-mail that fails no longer holds up the gift cards of the other orders.
 
 - Fixed: on MariaDB with `explicit_defaults_for_timestamp` off (the default up to 10.9) the server gave the first required time of several tables
   `ON UPDATE CURRENT_TIMESTAMP`, so a later update of the row replaced it by the present time: a liability movement got
