@@ -18,6 +18,8 @@ return [
     'guest_title' => 'Your gift cards',
     'guest_invalid' => 'This link is invalid or has expired. Ask the shop to send the gift card email again.',
 
+    'mail_kind_giftcards' => 'Gift cards',
+    'mail_kind_giftcards_resend' => 'Gift cards sent again',
     'mail_subject' => 'Your gift card from :site',
     'mail_intro' => 'Thank you for your order. Here are your gift cards:',
     'mail_intro_recipient' => 'You have received a gift card:',

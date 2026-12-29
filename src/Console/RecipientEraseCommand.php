@@ -2,6 +2,7 @@
 
 namespace Elcreator\aVoucher\Console;
 
+use Elcreator\aVoucher\Delivery\AfinaMails;
 use Elcreator\aVoucher\Privacy\RecipientData;
 use Illuminate\Console\Command;
 
@@ -33,6 +34,20 @@ class RecipientEraseCommand extends Command
             $this->error($e->getMessage());
 
             return self::FAILURE;
+        }
+
+        // Also with no card left: a repeated run finishes what an earlier one could not.
+        try {
+            $records = AfinaMails::find()?->forget($email) ?? 0;
+        } catch (\Throwable $e) {
+            $this->error('The address is NOT removed from the e-mail log of aFina (' . class_basename($e)
+                . '); the recipient data of the cards is erased. Fix the cause, such as an unreadable erasure pepper, and run this command again.');
+
+            return self::FAILURE;
+        }
+
+        if ($records > 0) {
+            $this->info("Removed the address from {$records} record(s) of aFina's e-mail log.");
         }
 
         return self::SUCCESS;

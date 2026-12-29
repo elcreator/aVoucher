@@ -31,6 +31,7 @@ use Elcreator\aVoucher\Console\RecipientEraseCommand;
 use Elcreator\aVoucher\Console\ReleaseHoldsCommand;
 use Elcreator\aVoucher\Delivery\CardPresenter;
 use Elcreator\aVoucher\Delivery\EvoMailer;
+use Elcreator\aVoucher\Delivery\AfinaMails;
 use Elcreator\aVoucher\Delivery\GiftCardMailer;
 use Elcreator\aVoucher\Delivery\GuestLinks;
 use Elcreator\aVoucher\Delivery\MailerInterface;
@@ -164,6 +165,7 @@ class aVoucherServiceProvider extends ServiceProvider
             $app->make(Journal::class),
             $app->make(GiftCardSettings::class),
             static fn (): array => ['name' => (string) evo()->getConfig('site_name', ''), 'url' => (string) evo()->getConfig('site_url', '')],
+            static fn () => AfinaMails::find($app),
         ));
         $this->app->singleton(RedeemSettings::class, static fn ($app) => RedeemSettings::fromConfig((array) $app['config']->get('cms.settings.' . self::NAME, [])));
         $this->app->singleton(AttemptLimiter::class, static fn ($app) => new AttemptLimiter(static fn () => $app->make(Keys::class), $app->make(RedeemSettings::class)));
@@ -404,7 +406,7 @@ class aVoucherServiceProvider extends ServiceProvider
         }
 
         $app = $this->app;
-        $listener = new SubjectListener(static fn (): RecipientData => $app->make(RecipientData::class));
+        $listener = new SubjectListener(static fn (): RecipientData => $app->make(RecipientData::class), static fn () => AfinaMails::find($app));
         $app->instance(SubjectListener::class, $listener);
         $app->make('events')->listen(self::SUBJECT_DATA, $listener);
     }

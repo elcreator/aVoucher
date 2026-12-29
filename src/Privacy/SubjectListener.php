@@ -17,8 +17,11 @@ final class SubjectListener
     public const PACKAGE = 'aVoucher';
     public const LOCATION = 'avoucher_recipients';
 
-    /** @param \Closure(): RecipientData $data resolved only when a subject with an email is asked about */
-    public function __construct(private \Closure $data)
+    /**
+     * @param \Closure(): RecipientData $data resolved only when a subject with an email is asked about
+     * @param (\Closure(): ?\Elcreator\aFina\BuyerMail\PackageMails)|null $mails aFina's e-mail log
+     */
+    public function __construct(private \Closure $data, private ?\Closure $mails = null)
     {
     }
 
@@ -34,6 +37,18 @@ final class SubjectListener
         }
 
         $data = ($this->data)();
+        // Anything but an explicit false is a dry run: an erase never happens by omission.
+        $dryRun = ($payload['dry_run'] ?? true) !== false;
+        $actor = is_string($payload['actor'] ?? null) ? $payload['actor'] : '';
+        $reason = is_string($payload['reason'] ?? null) ? $payload['reason'] : '';
+        $erases = $action === 'erase' && !$dryRun;
+
+        // Before anything is erased, and also with nothing left to erase: whoever asks, a failure here throws, and
+        // repeating the erasure finishes what an earlier one could not.
+        if ($erases && trim($actor) !== '' && trim($reason) !== '') {
+            $this->forget($email);
+        }
+
         $found = $data->count($email);
 
         if ($found === 0) {
@@ -41,21 +56,26 @@ final class SubjectListener
         }
 
         $answer = ['package' => self::PACKAGE, 'locations' => [self::LOCATION], 'found' => $found];
-        // Anything but an explicit false is a dry run: an erase never happens by omission.
-        $dryRun = ($payload['dry_run'] ?? true) !== false;
 
         if ($action === 'export' && !$dryRun) {
             $answer['exported'] = array_map(static fn (array $row) => array_diff_key($row, ['code_last4' => true]), $data->export($email));
         }
 
-        if ($action === 'erase' && !$dryRun) {
+        if ($erases) {
             $erasureId = $payload['erasure_id'] ?? null;
             // Without an actor and a reason this throws; aFina then lists the package as failed.
-            $answer['erased'] = $data->erase($email, is_string($payload['actor'] ?? null) ? $payload['actor'] : '',
-                is_string($payload['reason'] ?? null) ? $payload['reason'] : '', is_scalar($erasureId) ? (string) $erasureId : null);
+            $answer['erased'] = $data->erase($email, $actor, $reason, is_scalar($erasureId) ? (string) $erasureId : null);
+            // Again for an e-mail that was going out meanwhile.
+            $this->forget($email);
         }
 
         return $answer;
+    }
+
+    /** Removes the address from aFina's log of e-mails. */
+    private function forget(string $email): void
+    {
+        $this->mails === null || ($this->mails)()?->forget($email);
     }
 
     /** aFina's owner switch for sharing export and erase; off without a kernel that has it. */

@@ -94,6 +94,17 @@ otherwise to the buyer's address, which is read from the order at send time and 
 codes stay out of the log. A card is marked as mailed only after the mail system accepted the message. A mail failure
 is retried without issuing anything, and a repeated event sends nothing.
 
+**Through aFina.** With an aFina that has `PackageMails`, the built-in mailer hands the e-mail to aFina, which sends it
+with the site's mail settings and shows each attempt on its E-mail tab: kind "Gift cards" or "Gift cards sent again", who
+got it (buyer or recipient), the order, the number of the card row, a masked address and the outcome. The subject, the
+text, the codes and the guest link are not stored. A mailer class that the site put in place of EVO's `MODxMailer` is not
+used on this way. With your own `MailerInterface` bound, or an older aFina, the
+e-mail goes as before without a record there.
+
+An e-mail whose answer got lost is retried like a failed one, so a buyer can rarely get it twice; the tab shows the
+unclear attempt. When aFina refuses an address for good, the other addresses of the order still get their cards, and the
+refused one is retried on the usual schedule.
+
 **Thank-you page and account.** Put the uncached snippet in the template:
 
 ```
@@ -179,8 +190,15 @@ Erasure through aVoucher's own command:
 php artisan avoucher:recipient:erase ann@example.com --actor=dpo --reason="subject request" --force
 ```
 
+The command also removes the address from aFina's e-mail log (see [Delivery](#delivery)), for all packages. If it cannot,
+for example because aFina's erasure pepper is unreadable, it says so and fails; the recipient data of the cards is erased
+already, and running it again finishes the job.
+
 `RecipientData::export()` returns what is held. Erasing the recipient data keeps the cards valid. No buyer email or
-name is stored.
+name is stored apart from what aFina's e-mail log keeps (masked address and keyed hash).
+
+Whoever fires `evo.SubjectData` to erase, aVoucher removes the address from the log too, before and after its own data and
+also when it holds none. A failure there is reported as a failed package; repeat the erasure to finish.
 
 With aFina K30+, `afina:subject:find|export|erase --email=ann@example.com` covers aVoucher too: aVoucher answers the
 string event `evo.SubjectData` for the recipient data held under that email (see
