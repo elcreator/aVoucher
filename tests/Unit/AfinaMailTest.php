@@ -17,10 +17,10 @@ use Symfony\Component\Console\Tester\CommandTester;
 
 /** Gift card e-mails through aFina's transport and log (aFina with PackageMails). */
 
-$noPackageMails = fn (): bool => !class_exists(PackageMails::class);
+// The kernel's own mail server fakes are needed too.
+$noPackageMails = fn (): bool => !class_exists(PackageMails::class) || !is_file(AVOUCHER_AFINA_PATH . '/tests/buyermail.php');
 
-if (class_exists(PackageMails::class)) {
-    // The kernel's own mail server fakes.
+if (!$noPackageMails()) {
     defined('EVO_MANAGER_PATH') || define('EVO_MANAGER_PATH', AVOUCHER_TEST_ROOT . '/manager/');
     defined('EVO_SANITIZE_SEED') || define('EVO_SANITIZE_SEED', 'sanitize_seed_test');
     require_once AVOUCHER_AFINA_PATH . '/tests/buyermail.php';
@@ -88,7 +88,8 @@ it('sends through aFina and records the recipient and the buyer without a code, 
         ->and($rows[0]['package'])->toBe('aVoucher')
         ->and($rows[0]['outcome'])->toBe('sent')
         ->and($rows[0]['local_id'])->toBe('1001')
-        ->and($this->cms->smtp->text())->toContain('ann@example.test');
+        ->and($this->cms->smtp->text())->toContain('ann@example.test')
+        ->and($this->cms->events)->toBe([]);
 
     // The hash and the time are digits and hex, in which a code part could stand by chance.
     $stored = json_encode(array_map(static fn (array $r) => array_diff_key($r, ['address_hash' => 1, 'recorded_ts' => 1]), $rows)) . implode('', $this->log->lines);
@@ -116,6 +117,26 @@ it('retries an e-mail whose answer got lost or that was refused for a while, and
     'refused for now' => [['RCPT' => "451 later\r\n"], 'failed'],
 ])->skip($noPackageMails, 'aFina without PackageMails');
 
+it('logs no address when the mail system throws, and retries', function () {
+    avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')]));
+    $this->cms->throw = new RuntimeException('no route for buyer@example.test');
+
+    expect(avoucherCaught(fn () => avoucherDeliver($this->app, avoucherCapture())))->toBeInstanceOf(RetryableIntegrationException::class)
+        ->and($this->log->lines)->not->toBeEmpty()
+        ->and(implode('', $this->log->lines))->not->toContain('buyer@example.test')
+        ->and($this->cms->events)->toBe([])
+        ->and(avoucherMailRows()[0]['outcome'])->toBe('unconfirmed');
+})->skip($noPackageMails, 'aFina without PackageMails');
+
+it('mails and erases without the log table', function () {
+    Illuminate\Support\Facades\Schema::drop(PackageMails::TABLE);
+    avoucherShop($this->app, ...avoucherRecipientOrder(quantity: 1));
+    avoucherDeliver($this->app, avoucherCapture());
+
+    expect(DB::table('avoucher_gift_cards')->whereNotNull('mailed_at')->count())->toBe(1)
+        ->and(avoucherEraseRun('ann@example.test')[0])->toBe(0);
+})->skip($noPackageMails, 'aFina without PackageMails');
+
 it('still mails the other address when one is refused for good, and then fails as before', function () {
     // Valid to PHP, not taken by aFina: refused without retry.
     avoucherShop($this->app, ...avoucherRecipientOrder('"a@b"@example.test'));
@@ -130,7 +151,7 @@ it('still mails the other address when one is refused for good, and then fails a
         ->and(DB::table('avoucher_gift_cards')->where('code_id', $ids[1])->value('mailed_at'))->not->toBeNull();
 })->skip($noPackageMails, 'aFina without PackageMails');
 
-it('keeps a mailer the site bound, also a subclass of its own', function () {
+it('keeps a mailer the site bound', function () {
     $own = new AvoucherFakeMailer();
     $this->app->instance(MailerInterface::class, $own);
     avoucherShop($this->app, avoucherOrder([avoucherLine('GIFT-25')]));

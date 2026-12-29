@@ -4,6 +4,8 @@
 
 - Changed: with an aFina that has `PackageMails`, gift card e-mails of the built-in mailer go through aFina and show on
   its E-mail tab, without codes, link or clear address. A mailer the site bound, or an older aFina, works as before.
+  **Upgrade:** a mailer class put in place of EVO's `MODxMailer` is no longer used for these e-mails with such an aFina;
+  bind your own `MailerInterface` to keep your own way of sending.
 - Fixed: erasing a recipient (`avoucher:recipient:erase`, `evo.SubjectData`) removes the address from that log too.
 
 - Fixed: on MariaDB with `explicit_defaults_for_timestamp` off (the default up to 10.9) the server gave the first required time of several tables

@@ -98,7 +98,7 @@ is retried without issuing anything, and a repeated event sends nothing.
 with the site's mail settings and shows each attempt on its E-mail tab: kind "Gift cards" or "Gift cards sent again", who
 got it (buyer or recipient), the order, the number of the card row, a masked address and the outcome. The subject, the
 text, the codes and the guest link are not stored. A mailer class that the site put in place of EVO's `MODxMailer` is not
-used on this way. Bind your own `MailerInterface` (also a subclass of `EvoMailer`), or keep an older aFina, and the
+used on this way. With your own `MailerInterface` bound, or an older aFina, the
 e-mail goes as before without a record there.
 
 An e-mail whose answer got lost is retried like a failed one, so a buyer can rarely get it twice; the tab shows the

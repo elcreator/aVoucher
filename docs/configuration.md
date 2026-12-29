@@ -74,7 +74,7 @@ See [Delivery](gift-cards.md#delivery).
 
 | Key | Environment variable | Type, default | Meaning |
 | --- | --- | --- | --- |
-| `delivery.mail` | none | bool, `true` | Email the codes as soon as they are issued. |
+| `delivery.mail` | none | bool, `true` | Email the codes as soon as they are issued. With an aFina that has `PackageMails` and no own `MailerInterface` bound, the e-mail goes through aFina and shows on its E-mail tab. See [Delivery](gift-cards.md#delivery). |
 | `delivery.guest_link_days` | `AVOUCHER_GUEST_LINK_DAYS` | int, `30` | Days a guest link from the email stays valid. At least 1. |
 | `delivery.order_source` | none | string, `scommerce` | Order source of the storefront pages (thank-you page and account). |
 
