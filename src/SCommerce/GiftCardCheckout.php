@@ -151,14 +151,7 @@ final class GiftCardCheckout
         $request = $this->request($order, $data);
 
         if (is_string($request)) {
-            if ($request === OrderPay::IN_PROGRESS) {
-                // The cards are free for another order, as when the payment is found under the order lock.
-                foreach ($this->redeemer->holds() as $hold) {
-                    $this->redeemer->remove($hold->uuid);
-                }
-            }
-
-            return self::refusal($request);
+            return $request === OrderPay::IN_PROGRESS ? $this->inProgress() : self::refusal($request);
         }
 
         $code = $data['giftcard_code'] ?? null;
@@ -373,7 +366,20 @@ final class GiftCardCheckout
         return $order !== null && $order->getAttribute('deleted_at') === null ? $order : null;
     }
 
-    public static function refusal(string $code): array
+    /**
+     * The refusal while another payment of the order is pending. The cards are free for another order, as when the
+     * payment is found under the order lock.
+     */
+    public function inProgress(): array
+    {
+        foreach ($this->redeemer->holds() as $hold) {
+            $this->redeemer->remove($hold->uuid);
+        }
+
+        return self::refusal(OrderPay::IN_PROGRESS);
+    }
+
+    private static function refusal(string $code): array
     {
         $text = $code === OrderPay::IN_PROGRESS ? 'giftcard_payment_pending' : strtolower($code);
 

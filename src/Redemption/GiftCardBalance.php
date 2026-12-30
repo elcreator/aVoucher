@@ -259,7 +259,7 @@ final class GiftCardBalance
      * Pays money of a captured redemption back onto its card, at most what is still unrefunded.
      * Idempotent by `reference`: a repeated call returns the first credit and changes nothing.
      * The refund of the payment in aFina Finance, then the shop's refund row (`$ledger`), are written inside the
-     * same transaction; if either throws, nothing is credited. Consumers of Finance see `$reason`.
+     * same transaction; if either throws, nothing is credited. Finance is not told `$reason`.
      *
      * @param int|null $amountMinor null for everything still unrefunded
      * @param \Closure(Credit): void|null $ledger
@@ -317,7 +317,7 @@ final class GiftCardBalance
                     'order_source' => $row->order_source, 'order_local_id' => $row->order_local_id, 'reason' => mb_substr($reason, 0, 191),
                 ]);
 
-                $credit = $this->finance === null ? $credit : (($this->finance)()?->record($row, $credit, $actor, $reason) ?? $credit);
+                $credit = $this->finance === null ? $credit : (($this->finance)()?->record($row, $credit, $actor) ?? $credit);
 
                 if ($ledger !== null) {
                     $ledger($credit);

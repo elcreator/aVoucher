@@ -278,7 +278,8 @@ Money paid by gift card goes back onto the card, never out as cash:
 - **aFina Finance.** With aFina 0.1.84 and later every credit is recorded with `InternalPayments::refund()` as a confirmed
   refund of the card payment, once per reference, with one canonical `PaymentRefunded`: `provider` `giftcard`,
   `provider_ref` the credit id, `parent_provider_ref` the redemption id. Consumers such as aZoho or aDolibarr get it
-  like the refund of any other payment. They also see `$reason`, so put no personal data in it. aFina's ledger consumer
+  like the refund of any other payment. They get the fixed reason `gift_card_credit`;
+  `$reason` stays in aVoucher. aFina's ledger consumer
   finds the `refund` row of `OrderRefunds` and adds none; for a bare `creditBack()` of an sCommerce order it writes the row.
 - **All or nothing.** The card, the movement, the Finance refund and the ledger row are written in one transaction. If
   Finance or the ledger refuses, nothing is credited and a warning is logged for a cancelled order; the same call can be

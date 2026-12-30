@@ -635,6 +635,20 @@ it('refuses a gift card on sCommerce 1.4.2 while another payment of the order is
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(0);
 })->with(['own link', 'sCommerce pay link'])->with('kernel read');
 
+it('frees the cards held in the session when another payment of the order is pending', function (bool $locked, bool $updated) {
+    avoucherShopVersion($updated);
+    avoucherKernelRead($locked);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('giftcard');
+    avoucherAttempt($order, 'processing');
+    avoucherRedeemer()->apply($card['code']);
+
+    expect(avoucherCardRow($card['id'])->held_minor)->toBeGreaterThan(0)
+        ->and(app(OrderPay::class)->giftCard($order->identifier, null))->toMatchArray(['error_code' => OrderPay::IN_PROGRESS, 'code' => 409])
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
+})->with('kernel read')->with('shop');
+
 it('takes no part of an order by gift card on sCommerce 1.4.2 beside money on its way or unknown, but leaves an opened page alone', function (Closure $meanwhile, array $paid, bool $locked) {
     avoucherShopVersion(false);
     avoucherKernelRead($locked);

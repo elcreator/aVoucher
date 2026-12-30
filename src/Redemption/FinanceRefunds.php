@@ -16,6 +16,9 @@ use Illuminate\Contracts\Container\Container;
  */
 final class FinanceRefunds
 {
+    /** The person's own words stay in aVoucher's credit: every consumer of Finance would get them. */
+    public const REASON = 'gift_card_credit';
+
     public function __construct(private InternalPayments $payments, private PaymentQueries $queries)
     {
     }
@@ -33,20 +36,20 @@ final class FinanceRefunds
      *
      * @param object $redemption the captured `avoucher_redemptions` row
      */
-    public function record(object $redemption, Credit $credit, string $actor, string $reason): Credit
+    public function record(object $redemption, Credit $credit, string $actor): Credit
     {
         if (!$this->knows($redemption)) {
             return $credit;
         }
 
-        // aFina limits bytes, aVoucher's columns characters.
+        // aFina limits bytes, aVoucher's column characters.
         $actor = mb_strcut($actor, 0, 64, 'UTF-8');
         $refund = $this->payments->refund(new InternalRefund(
             source: aVoucherServiceProvider::PAYMENT_SOURCE,
             reference: $credit->uuid,
             captureReference: $credit->redemptionUuid,
             money: new Money($credit->amountMinor, $credit->currency),
-            reason: mb_strcut(trim($reason), 0, 255, 'UTF-8'),
+            reason: self::REASON,
             actorId: $actor === '' ? null : $actor,
         ));
 

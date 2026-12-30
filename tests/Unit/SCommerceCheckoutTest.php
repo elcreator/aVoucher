@@ -899,7 +899,7 @@ function avoucherPaidByCard(): array
 
 it('records money put back onto a card as one Finance refund, also when the call is repeated', function () {
     [$order, $card, $redemption] = avoucherPaidByCard();
-    $reason = str_repeat('Ж', 180); // 360 bytes: aFina takes 255
+    $reason = 'Jana Nova returned the shoes';
 
     $credit = app(OrderRefunds::class)->refund($order, 1000, 'rma-1', 'mgr:' . str_repeat('é', 60), $reason)[0];
     $again = app(OrderRefunds::class)->refund($order, 1000, 'rma-1', 'mgr:3', $reason)[0];
@@ -912,7 +912,9 @@ it('records money put back onto a card as one Finance refund, also when the call
         ->and($refunds[0]->status)->toBe('confirmed')
         ->and($refunds[0]->provider_refund_id)->toBe($credit->uuid)
         ->and((int) $refunds[0]->amount_minor)->toBe(1000)
-        ->and($refunds[0]->reason)->toBe(str_repeat('Ж', 127))
+        ->and($refunds[0]->reason)->toBe('gift_card_credit')
+        ->and(json_encode($events[0]->payload))->not->toContain('Jana')
+        ->and(DB::table('avoucher_credits')->value('reason'))->toBe($reason)
         ->and((int) $payment->refunded_minor)->toBe(1000)
         ->and($events)->toHaveCount(1)
         ->and($events[0]->payload)->toMatchArray(['provider' => 'giftcard', 'provider_ref' => $credit->uuid, 'parent_provider_ref' => $redemption, 'amount_minor' => 1000, 'currency' => 'EUR'])

@@ -63,7 +63,7 @@ final class OrderPay
 
         // aFina's locked read may still leave a part for the card: the capture asks it under the order lock.
         if (!$this->orders->lockedRead() && $this->orders->moneyOnItsWay($order)) {
-            return GiftCardCheckout::refusal(self::IN_PROGRESS) + ['code' => 409];
+            return $this->checkout->inProgress() + ['code' => 409];
         }
 
         $result = ($this->scope)(fn (): array => $this->checkout->pay(['order' => $identifier, 'giftcard_code' => $code]));
