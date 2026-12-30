@@ -14,8 +14,8 @@ use Seiger\sCommerce\Payment\LedgerEntry;
 use Seiger\sCommerce\Payment\PaymentFlow;
 
 /**
- * Refunds of sCommerce orders paid by gift card: the money goes back onto the card and a
- * `refund` row (parent: the card's payment row) goes into the ledger, in one transaction.
+ * Refunds of sCommerce orders paid by gift card: the money goes back onto the card, aFina Finance
+ * gets the refund and a `refund` row (parent: the card's payment row) goes into the ledger, in one transaction.
  * A cancelled order is credited back automatically (`redeem.credit_on_cancel`).
  */
 final class OrderRefunds
@@ -63,7 +63,8 @@ final class OrderRefunds
                     GiftCardCheckout::paymentProvider($credit->redemptionUuid, $environment),
                     $credit->uuid,
                     $credit->redemptionUuid,
-                    ['environment' => $environment, 'source' => 'avoucher'],
+                    ['environment' => $environment, 'source' => 'avoucher'] + ($credit->financeRefundId === null ? [] : [
+                        'afina_payment_id' => $credit->financePaymentId, 'afina_fact_id' => $credit->financeFactId, 'afina_refund_id' => $credit->financeRefundId]),
                 ));
             });
     }

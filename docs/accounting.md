@@ -20,8 +20,8 @@ Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibar
 - **Test payments.** `giftcard-test` rows belong to test orders and are never exported.
 
 Since 0.4.0 each gift card payment is an aFina Finance capture with its own `PaymentCaptured` (method code `giftcard`),
-so an export that reads aFina payments sees it. Refunds onto a card are not recorded in Finance yet, because Finance has
-no refund event; they are only in the sCommerce ledger and in `avoucher_credits`.
+so an export that reads aFina payments sees it. Money put back onto a card is a
+[Finance refund](paying-with-gift-cards.md#refunds) of that capture, with its own `PaymentRefunded` (aFina 0.1.85 and later).
 
 ## Promo codes
 
@@ -192,7 +192,8 @@ How a consumer reads it:
   take the treatment of the movement whose `id` is the capture's `movement_ref`.
 - **No `treatment`** means that the payment was recorded by an older aVoucher or aFina, or without a movement, not that it is a plain payment.
   Look for its movement by the reference `redemption:<provider_ref>`; a payment from before movements has none.
-- **Refunds onto a card** are not in Finance. Their `restoration` movement carries the treatment.
+- **Refunds onto a card** are a `PaymentRefunded` without a treatment: `parent_provider_ref` is the redemption id, so take
+  the treatment of that capture. The movement of the refund is `credit:<provider_ref>`, kind `restoration`.
 
 aVoucher also declares the voucher area in aFina's capability overview (`CapabilityRegistry::siteOverview()`): it
 classifies cards by the rules a person approved, and unknown cards need a manager. Without aVoucher, or with it switched

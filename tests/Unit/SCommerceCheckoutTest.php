@@ -21,6 +21,7 @@ use Elcreator\aVoucher\Accounting\Treatment;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Codes\Journal;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
+use Elcreator\aVoucher\Redemption\GiftCardRefunds;
 use Elcreator\aVoucher\SCommerce\GiftCardBridge;
 use Elcreator\aVoucher\SCommerce\GiftCardCheckout;
 use Elcreator\aVoucher\SCommerce\GiftCardPaymentMethod;
@@ -876,6 +877,188 @@ it('refunds a payment recorded before 0.4.0 under the legacy giftcard key', func
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
         ->and(GiftCardCheckout::paymentProvider($hold->uuid, 'live'))->toBe('giftcard')
         ->and(GiftCardCheckout::paymentProvider('0192a4f0-7c1e-7d3a-9b1e-000000000000', 'live'))->toBe('giftcard-live');
+});
+
+/** The refunds of internal payments aFina Finance holds, oldest first, and the PaymentRefunded events. */
+function avoucherFinanceRefunds(): array
+{
+    return [DB::table('afina_refunds')->orderBy('id')->get()->all(), array_values(array_filter(
+        array_map(static fn ($record) => $record->event, (new EventStore())->after(0)), static fn ($event) => $event->event_type === 'PaymentRefunded'))];
+}
+
+/** An order of 40 EUR paid by a new card of 50 EUR. */
+function avoucherPaidByCard(): array
+{
+    $card = avoucherCard(5000);
+    $hold = avoucherRedeemer()->apply($card['code'])->hold;
+    $order = avoucherScOrder(4000);
+    avoucherMethod()->processPayment(avoucherCheckoutData($order));
+
+    return [$order->fresh(), $card, $hold->uuid];
+}
+
+it('records money put back onto a card as one Finance refund, also when the call is repeated', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+    $reason = str_repeat('Ж', 180); // 360 bytes: aFina takes 255
+
+    $credit = app(OrderRefunds::class)->refund($order, 1000, 'rma-1', 'mgr:' . str_repeat('é', 60), $reason)[0];
+    $again = app(OrderRefunds::class)->refund($order, 1000, 'rma-1', 'mgr:3', $reason)[0];
+    [$refunds, $events] = avoucherFinanceRefunds();
+    $payment = DB::table('afina_payments')->first();
+
+    expect($again->uuid)->toBe($credit->uuid)
+        ->and($again->replayed)->toBeTrue()
+        ->and($refunds)->toHaveCount(1)
+        ->and($refunds[0]->status)->toBe('confirmed')
+        ->and($refunds[0]->provider_refund_id)->toBe($credit->uuid)
+        ->and((int) $refunds[0]->amount_minor)->toBe(1000)
+        ->and($refunds[0]->reason)->toBe(str_repeat('Ж', 127))
+        ->and((int) $payment->refunded_minor)->toBe(1000)
+        ->and($events)->toHaveCount(1)
+        ->and($events[0]->payload)->toMatchArray(['provider' => 'giftcard', 'provider_ref' => $credit->uuid, 'parent_provider_ref' => $redemption, 'amount_minor' => 1000, 'currency' => 'EUR'])
+        ->and(json_decode(avoucherLedger($order)[1]->metadata, true))->toMatchArray(['afina_payment_id' => $payment->uuid, 'afina_refund_id' => $refunds[0]->uuid])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(2000)
+        ->and(avoucherDatabaseDump())->not->toContain($card['code']);
+
+    // The rest goes back on cancel, twice reported: a second refund of the same payment, for the rest only.
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+
+    expect(array_map(static fn ($refund) => (int) $refund->amount_minor, avoucherFinanceRefunds()[0]))->toBe([1000, 3000])
+        ->and((int) DB::table('afina_payments')->value('refunded_minor'))->toBe(4000)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+});
+
+it('leaves one refund row in the ledger: aFina\'s ledger consumer finds the row of the credit and adds none', function () {
+    [$order] = avoucherPaidByCard();
+    app(OrderRefunds::class)->refund($order, 1500, 'rma-2', 'mgr:3');
+
+    $outcome = avoucherLedgerConsumer(avoucherFinanceRefunds()[1][0]);
+
+    expect($outcome->receipt)->toBe(['ledger' => [['order' => (string) $order->getKey(), 'created' => false]]])
+        ->and(avoucherLedger($order))->toHaveCount(2)
+        ->and((new PaymentFlow())->summary($order->fresh())->refundedMinor)->toBe(1500);
+});
+
+it('records a credit of one payment without a shop row in Finance too, whose consumer then writes the shop row once', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+
+    $credit = app(GiftCardRefunds::class)->creditBack($redemption, 1200, 'by-hand', 'mgr:3');
+    $event = avoucherFinanceRefunds()[1][0];
+    $outcomes = [avoucherLedgerConsumer($event), avoucherLedgerConsumer($event)];
+
+    expect(array_map(static fn ($outcome) => $outcome->receipt['ledger'][0]['created'], $outcomes))->toBe([true, false])
+        ->and(avoucherLedger($order)[1])->toMatchObject(['kind' => 'refund', 'provider_ref' => $credit->uuid, 'parent_provider_ref' => $redemption])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(2200);
+});
+
+it('credits and records once when two calls with one reference run at the same moment', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+    $other = null;
+    // The other call commits after this one looked its reference up and before it takes the redemption.
+    DB::listen(function ($query) use (&$other, $redemption): void {
+        if ($other === null && str_contains($query->sql, 'from "avoucher_credits"')) {
+            $other = false;
+            $other = app(GiftCardRefunds::class)->creditBack($redemption, 1000, 'twice', 'mgr:4');
+        }
+    });
+
+    $credit = app(GiftCardRefunds::class)->creditBack($redemption, 1000, 'twice', 'mgr:3');
+
+    expect($credit->uuid)->toBe($other->uuid)
+        ->and($credit->replayed)->toBeTrue()
+        ->and(avoucherFinanceRefunds()[0])->toHaveCount(1)
+        ->and(avoucherFinanceRefunds()[1])->toHaveCount(1)
+        ->and((int) DB::table('afina_payments')->value('refunded_minor'))->toBe(1000)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(2000);
+});
+
+it('undoes the credit and its Finance refund together when the ledger or Finance refuses, and a repeat records both', function (string $refuses) {
+    [$order, $card] = avoucherPaidByCard();
+    $registry = $this->app->make(Elcreator\aFina\Finance\ProviderRegistry::class);
+
+    if ($refuses === 'ledger') {
+        PaymentFlow::$failIn = 1;
+    } else {
+        // A registry without the giftcard source: InternalPayments refuses the refund.
+        $this->app->instance(Elcreator\aFina\Finance\Internal\InternalPayments::class,
+            new Elcreator\aFina\Finance\Internal\InternalPayments(new Elcreator\aFina\Finance\ProviderRegistry(), $this->app->make(EventPublisher::class)));
+    }
+
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+
+    expect(avoucherFinanceRefunds())->toBe([[], []])
+        ->and((int) DB::table('afina_payments')->value('refunded_minor'))->toBe(0)
+        ->and(DB::table('avoucher_credits')->count())->toBe(0)
+        ->and((int) DB::table('avoucher_redemptions')->value('refunded_minor'))->toBe(0)
+        ->and(DB::table('avoucher_liability_movements')->where('kind', 'restoration')->count())->toBe(0)
+        ->and(avoucherLedger($order))->toHaveCount(1)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000);
+
+    $this->app->instance(Elcreator\aFina\Finance\Internal\InternalPayments::class,
+        new Elcreator\aFina\Finance\Internal\InternalPayments($registry, $this->app->make(EventPublisher::class)));
+    $this->app->make('events')->dispatch('sCommerce.OrderCancelled', [['orderId' => $order->getKey()]]);
+
+    expect(avoucherFinanceRefunds()[0])->toHaveCount(1)
+        ->and(avoucherLedger($order))->toHaveCount(2)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+})->with(['ledger', 'Finance']);
+
+it('credits nothing when another refund of the payment in Finance leaves less than the credit', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+    DB::transaction(fn () => app(Elcreator\aFina\Finance\Internal\InternalPayments::class)->refund(new Elcreator\aFina\Finance\Internal\InternalRefund(
+        source: 'giftcard', reference: 'site-own', captureReference: $redemption, money: new Elcreator\aFina\Events\Money(3000, 'EUR'))));
+
+    expect(fn () => app(OrderRefunds::class)->refund($order, 2000, 'rma-3', 'mgr:3'))->toThrow(Elcreator\aFina\Finance\Internal\InternalRefundExceedsCapture::class)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000)
+        ->and(app(OrderRefunds::class)->refund($order, 1000, 'rma-4', 'mgr:3'))->toHaveCount(1);
+});
+
+it('records only the later credit when an earlier one of the payment was made before the update', function () {
+    [$order, $card] = avoucherPaidByCard();
+    // As before the update: the card and the shop are credited, Finance is not told.
+    $this->app->instance(Elcreator\aVoucher\Redemption\GiftCardBalance::class,
+        new Elcreator\aVoucher\Redemption\GiftCardBalance(app(Journal::class), app(LiabilityLedger::class)));
+    $this->app->forgetInstance(GiftCardRefunds::class);
+    $this->app->forgetInstance(OrderRefunds::class);
+    app(OrderRefunds::class)->refund($order, 1000, 'old', 'mgr:3');
+    $before = avoucherFinanceRefunds()[0];
+
+    foreach ([Elcreator\aVoucher\Redemption\GiftCardBalance::class, GiftCardRefunds::class, OrderRefunds::class] as $class) {
+        $this->app->forgetInstance($class);
+    }
+
+    (new Elcreator\aVoucher\aVoucherServiceProvider($this->app))->register();
+    $refunds = new OrderRefunds(FakeOrder::class, app(GiftCardRefunds::class), app(Elcreator\aVoucher\Redemption\RedeemSettings::class), new Psr\Log\NullLogger());
+    $refunds->refund($order, 1000, 'old', 'mgr:3');
+    $refunds->refund($order, null, 'new', 'mgr:3');
+
+    expect($before)->toBe([])
+        ->and(array_map(static fn ($refund) => (int) $refund->amount_minor, avoucherFinanceRefunds()[0]))->toBe([3000])
+        ->and((new PaymentFlow())->summary($order->fresh())->refundedMinor)->toBe(4000)
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+});
+
+it('credits a payment Finance does not know as before, among the other payments of its order', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+    DB::table('afina_payments')->where('remote_payment_id', $redemption)->update(['remote_payment_id' => 'another-redemption']);
+
+    $credits = app(OrderRefunds::class)->refund($order, null, 'rma-5', 'mgr:3');
+
+    expect($credits[0]->financeRefundId)->toBeNull()
+        ->and(avoucherFinanceRefunds())->toBe([[], []])
+        ->and(json_decode(avoucherLedger($order)[1]->metadata, true))->toBe(['environment' => 'live', 'source' => 'avoucher'])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
+});
+
+it('credits as before without aFina Finance', function () {
+    [$order, $card, $redemption] = avoucherPaidByCard();
+    $this->app->offsetUnset(Elcreator\aFina\Finance\Internal\InternalPayments::class);
+
+    expect(Elcreator\aVoucher\Redemption\FinanceRefunds::find($this->app))->toBeNull()
+        ->and(app(GiftCardRefunds::class)->creditBack($redemption, null, 'rma-6', 'mgr:3')?->amountMinor)->toBe(4000)
+        ->and(avoucherFinanceRefunds())->toBe([[], []])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
 });
 
 /** Switches the gift card payment off the way an operator does: the setting or the inactive method row. */

@@ -6,12 +6,12 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Extension point for refunds of orders paid by gift card: the money goes back onto the card,
- * never out as cash. aFina Finance has no refund event yet; a refund subscriber, the sCommerce
- * cancel listener or a manager action calls this. Idempotent by reference.
+ * never out as cash. The sCommerce cancel listener, a manager action or the site's own code calls
+ * this. Idempotent by reference; aFina Finance gets one refund per credit (FinanceRefunds).
  *
- * A credit locks the redemption, then the card. A caller whose `$ledger` writes to the order
- * locks the order row first, in a transaction around the call (as `SCommerce\OrderRefunds`
- * does), so it takes the rows in the order a payment does and the two never deadlock.
+ * A credit locks the redemption, then the card, then aFina's money of the order. A payment takes
+ * the order's money before the card. So every caller locks the order row first, in a transaction
+ * around the call (as `SCommerce\OrderRefunds` does): the two then queue there and never deadlock.
  * An order credit first locks all the order's cards in ascending id: two orders paid with the
  * same cards in a different sequence would otherwise lock them in opposite order.
  */

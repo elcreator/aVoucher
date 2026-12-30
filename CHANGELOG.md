@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: money put back onto a gift card (a cancelled order, `OrderRefunds`, `GiftCardRefunds`) is recorded in aFina Finance as
+  a refund of the card payment, in the same transaction and once per reference, with aFina 0.1.85 and later. Accounting
+  packages now get a `PaymentRefunded` for it. If Finance refuses, the card is not credited. **Upgrade:** credits made
+  before are not recorded afterwards; a later one of the same payment records its own amount only
+  ([Refunds](docs/paying-with-gift-cards.md#refunds)). Own code that calls `GiftCardRefunds` directly locks the order row first.
+
 - Changed: with an aFina that has `PackageMails`, gift card e-mails of the built-in mailer go through aFina and show on
   its E-mail tab, without codes, link or clear address. A mailer the site bound, or an older aFina, works as before.
   **Upgrade:** a mailer class put in place of EVO's `MODxMailer` is no longer used for these e-mails with such an aFina;

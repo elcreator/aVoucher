@@ -157,7 +157,8 @@ The provider key is the one aFina's ledger consumer (`afina/scommerce/ledger.v1`
 finds the row and adds none, so the order is not counted as paid twice.
 
 A refund back onto a card is a `refund` / `refunded` row with providerRef the credit id (`avoucher_credits.uuid`) and
-`parentProviderRef` the redemption id.
+`parentProviderRef` the redemption id. Its `metadata` names the Finance refund: `afina_payment_id`, `afina_fact_id`,
+`afina_refund_id`.
 
 The card debit, the journal entry, the Finance capture with its event and the ledger row are written in one
 transaction. If the ledger or Finance refuses, all of them are rolled back and the hold stays, so a retry records the
@@ -242,18 +243,31 @@ Money paid by gift card goes back onto the card, never out as cash:
 - **Cancelled order.** When an sCommerce order is cancelled (`sCommerce.OrderCancelled`), every card payment of the
   order is credited back, with a `refund` row in the ledger. Switch this off with `redeem.credit_on_cancel = false`. Only
   the card part is credited; money paid by another method is refunded through that method.
-- **Extension point.** aFina Finance has no refund event yet. A future refund subscriber or a manager action calls
-  `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor)`, or
+- **Extension point.** The site's own code calls
+  `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor, $reason)`, or
   `Redemption\GiftCardRefunds::creditBack()` for one redemption. Both credit at most what was paid and are idempotent
   by reference.
-- **Lock order.** A refund locks the order row first, then each redemption and its card: the order a payment takes
-  them in, so a refund and a payment of the same order queue instead of deadlocking. A caller of `creditBack()` whose
-  ledger callback writes to the order locks the order row first, in a transaction around the call.
+- **aFina Finance.** With aFina 0.1.85 and later every credit is recorded with `InternalPayments::refund()` as a confirmed
+  refund of the card payment, once per reference, with one canonical `PaymentRefunded`: `provider` `giftcard`,
+  `provider_ref` the credit id, `parent_provider_ref` the redemption id. Consumers such as aZoho or aDolibarr get it
+  like the refund of any other payment. They also see `$reason`, so put no personal data in it. aFina's ledger consumer
+  finds the `refund` row of `OrderRefunds` and adds none; for a bare `creditBack()` of an sCommerce order it writes the row.
+- **All or nothing.** The card, the movement, the Finance refund and the ledger row are written in one transaction. If
+  Finance or the ledger refuses, nothing is credited and a warning is logged for a cancelled order; the same call can be
+  repeated. Finance refuses, for example, when something else already refunded the card payment there.
+- **What Finance is not told.** Payments it does not know (from before 0.4.0) are credited as before, and so is
+  everything with an older aFina. Credits made before this version was installed are not recorded afterwards, also not
+  when their call is repeated. A later credit of the same payment records its own amount only, so Finance then shows less
+  refunded than the card got back: 40.00 paid, 10.00 credited before the update and 30.00 after it give 30.00 refunded in
+  Finance. The card, `avoucher_credits` and the sCommerce ledger show the whole 40.00; correct the books by hand.
+- **Lock order.** A refund locks the order row first, then each redemption and its card, then aFina's money of the order. A
+  payment also starts with the order row, so a refund and a payment of the same order queue instead of deadlocking. A caller
+  of `creditBack()` or `GiftCardRefunds::creditOrder()` locks the order row first, in a transaction around the call.
 - **Expired or voided card.** The card keeps its expiry and status. Extend or reissue the card by hand if the customer
   should be able to spend the credit. To extend it, set
   `avoucher_codes.expires_at` to a later day: the card is then valid to the end of that day in its time zone.
 
-Voiding the unused cards of a refunded order (the order that **sold** the cards) also waits for that refund event.
+Voiding the unused cards of a refunded order (the order that **sold** the cards) is not done by itself.
 `GiftCardVoids::voidUnused()` is its extension point. It voids cards that are still unspent and keeps partly spent ones
 for the operator.
 
