@@ -153,7 +153,9 @@ final class GiftCardCheckout
         if (is_string($request)) {
             if ($request === OrderPay::IN_PROGRESS) {
                 // The cards are free for another order, as when the payment is found under the order lock.
-                array_map(fn (Hold $hold): bool => $this->redeemer->remove($hold->uuid), $this->redeemer->holds());
+                foreach ($this->redeemer->holds() as $hold) {
+                    $this->redeemer->remove($hold->uuid);
+                }
             }
 
             return self::refusal($request);

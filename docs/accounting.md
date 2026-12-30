@@ -53,6 +53,8 @@ person approves it. aVoucher never picks a treatment itself and keeps no default
 | `customer_credit` | Money owed to the customer, such as a refund kept as credit | `none` |
 | `unknown` | Not decided yet; waits for a manager | unknown |
 
+- **One issuer.** A site has one issuer of gift cards, the configured `issuer`. A rule or a proposal for another one is
+  refused, unless gift cards sold earlier carry it, see [Another issuer](gift-cards.md#another-issuer).
 - **A rule** names the issuing entity (the configured `issuer`), a SKU pattern (`*`, an exact SKU, or a prefix ending in
   `*`), the treatment, the first day it applies, the reason and who approved it. A new card takes the rule in force on
   its issue day: the most specific SKU pattern (exact, then prefix, then `*`, so an exception survives a later general

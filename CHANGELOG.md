@@ -7,6 +7,9 @@
   [What ends such a payment](docs/paying-with-gift-cards.md#a-pending-payment-on-scommerce-142), and when staff can.
 - Changed: a card refused for that reason, with every sCommerce version, has its own text (`giftcard_payment_pending`); the
   `error_code` stays `ORDER_PAY_IN_PROGRESS`. A pending row that covers the whole order gets it too, no longer "nothing is due".
+- Changed: a site has one issuer of gift cards, the setting `issuer`. A treatment rule or proposal for another one is refused,
+  unless gift cards sold earlier carry it. No stored issuer changes; cards of another one stay valid and are decided by rules
+  for their own issuer ([Another issuer](docs/gift-cards.md#another-issuer)).
 - Fixed: money put back onto a gift card (a cancelled order, `OrderRefunds`, `GiftCardRefunds`) is recorded in aFina Finance as
   a refund of the card payment, in the same transaction and once per reference, with aFina 0.1.84 and later. Accounting
   packages now get a `PaymentRefunded` for it. If Finance refuses, the card is not credited. **Upgrade:** credits made

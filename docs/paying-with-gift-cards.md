@@ -127,7 +127,7 @@ the order lock, before each card, on aVoucher's link and on the sCommerce pay li
 | Payment | Is it pending? | What ends it |
 | --- | --- | --- |
 | Submitted, the money on its way (`processing`, such as a SEPA debit) | yes | The provider reports that it succeeded or failed: its notification, or the lookup of `afina:finance:recover` |
-| Captured by aFina, not in the sCommerce ledger yet | yes, with aFina's locked read | The delivery of the capture, normally within a minute (`afina:deliver`) |
+| Captured by aFina, not in the sCommerce ledger yet | yes, with aFina's locked read | The delivery of the capture, by the next runs of `afina:deliver` |
 | Unclear: the provider did not answer when it was opened, or it is from before aFina stored stages | yes, with aFina's locked read | The provider's notification, or the customer starting that payment again |
 | A `pending` row of the sCommerce ledger, which another payment package wrote | yes | That package, or a manager on the order screen, see below |
 | A payment page the customer only opened | no | The card is taken. Money that arrives after all is recorded as an overpayment |

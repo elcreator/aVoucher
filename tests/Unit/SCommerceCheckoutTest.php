@@ -1061,6 +1061,19 @@ it('credits as before without aFina Finance', function () {
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000);
 });
 
+it('pays with a card of an earlier issuer as before and keeps that issuer', function () {
+    $card = avoucherCard(5000);
+    $this->app['config']->set('cms.settings.aVoucher.issuer', 'acme');
+    $this->app->forgetInstance(Elcreator\aVoucher\GiftCards\GiftCardSettings::class);
+    avoucherRedeemer()->apply($card['code']);
+    $order = avoucherScOrder(4000);
+
+    expect(avoucherMethod()->processPayment(avoucherCheckoutData($order))['success'])->toBeTrue()
+        ->and(json_decode(avoucherLedger($order)[0]->metadata, true)['issuer'])->toBe('shop')
+        ->and(DB::table('avoucher_liability_movements')->pluck('entity')->unique()->all())->toBe(['shop'])
+        ->and(DB::table('avoucher_codes')->value('issuer'))->toBe('shop');
+});
+
 /** Switches the gift card payment off the way an operator does: the setting or the inactive method row. */
 function avoucherSwitchOff(Container $app, string $how): void
 {

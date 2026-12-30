@@ -20,6 +20,7 @@ use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Codes\CodeExpiry;
 use Elcreator\aVoucher\Codes\CodeMask;
 use Elcreator\aVoucher\Codes\CodeRepository;
+use Elcreator\aVoucher\Codes\CodeType;
 use Elcreator\aVoucher\Codes\CodeStatus;
 use Elcreator\aVoucher\Codes\CodeVault;
 use Elcreator\aVoucher\Codes\DuplicateCode;
@@ -394,6 +395,8 @@ final class Operations
         return DB::transaction(function () use ($a, $cards, $reason, $actor): array {
             $row = $this->openProposal($a);
             [$rule, $applied] = $this->applyRule((string) $row->entity, (string) $row->sku, (string) $row->treatment, substr((string) $row->effective_from, 0, 10), $reason, $actor, true);
+            // The setting may have changed since the proposal. After applyRule(), whose lock comes before any plain read.
+            $this->issuer((string) $row->entity);
 
             if ($applied !== (int) $cards) {
                 throw new AdminFailure('avoucher.proposal_changed', "The rule would classify {$applied} cards now, not the {$cards} shown. Nothing was changed.", 409, ['cards' => $applied]);
@@ -897,9 +900,24 @@ final class Operations
     {
         $treatment = $this->treatment($a, Treatment::ALL);
         $from = $this->day($a, 'from') ?? throw AdminFailure::invalid('from', 'from is required: the first day (YYYY-MM-DD) the treatment applies.');
-        $entity = $this->text($a, 'entity', 64);
 
-        return [$entity !== '' ? $entity : $this->app->make(GiftCardSettings::class)->issuer, Treatments::pattern($this->text($a, 'sku', 191)), $treatment, $from];
+        return [$this->issuer($this->text($a, 'entity', 64)), Treatments::pattern($this->text($a, 'sku', 191)), $treatment, $from];
+    }
+
+    /**
+     * A site has one issuer of gift cards, the configured one ('' too). Another is known only as long as cards
+     * carry it, sold before the setting changed: rules reach those by the issuer stored with them.
+     */
+    private function issuer(string $entity): string
+    {
+        $own = $this->app->make(GiftCardSettings::class)->issuer;
+
+        if ($entity === '' || $entity === $own) {
+            return $own;
+        }
+
+        return DB::table('avoucher_codes')->where('type', CodeType::GIFT_CARD)->where('issuer', $entity)->exists() ? $entity
+            : throw AdminFailure::invalid('entity', "entity is the issuer of this site ({$own}, also when left out) or one that gift cards sold earlier carry.");
     }
 
     /** The proposal of the call, its row locked; refused once somebody decided it. */

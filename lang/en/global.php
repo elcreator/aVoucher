@@ -149,7 +149,7 @@ return [
     'page_invalid_treatment' => 'Nothing was changed: choose a treatment.',
     'page_invalid_from' => 'Nothing was changed: enter the first day the rule applies.',
     'page_invalid_sku' => 'Nothing was changed: the SKU is too long.',
-    'page_invalid_entity' => 'Nothing was changed: the issuer is too long.',
+    'page_invalid_entity' => 'Nothing was changed: this site has one issuer, and no gift card carries the one entered.',
 
     'error_minimisation_policy_missing' => 'The aVoucher consumer received the payment without the order link. Remove any minimisation policy configured for it, or allow the order link, then redeliver.',
     'error_order_source_missing' => 'No order source is available. Install or enable an order source such as sCommerce, then redeliver.',

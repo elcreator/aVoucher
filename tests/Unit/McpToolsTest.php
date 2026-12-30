@@ -497,6 +497,40 @@ it('refuses an agent that approves a rule or classifies a card, whatever it send
         ->and(DB::table('avoucher_liability_movements')->count())->toBe(0);
 });
 
+it('takes rules only for the one issuer of the site or for one that cards sold earlier carry', function () {
+    $old = avoucherCard(5000);
+    $terms = ['treatment' => 'multi_purpose', 'from' => Carbon::now()->toDateString(), 'apply_to_unknown' => true, 'reason' => 'Accountant agreed'];
+    $refused = static fn (AdminFailure $e): array => [$e->error, array_key_first($e->extra['errors'] ?? [])];
+    // Another issuer from now on. Cards sold before keep theirs.
+    app('config')->set('cms.settings.aVoucher.issuer', 'acme');
+    Illuminate\Container\Container::getInstance()->forgetInstance(Elcreator\aVoucher\GiftCards\GiftCardSettings::class);
+    $new = app(Elcreator\aVoucher\Codes\CodeRepository::class)->create('gift_card', 'acme', 'live', null);
+    $treatments = app(Treatments::class);
+
+    expect($refused(avoucherPersonError('treatmentApprove', ['entity' => 'acmee'] + $terms)))->toBe(['invalid', 'entity'])
+        ->and(avoucherMcpError('treatmentPropose', ['entity' => 'acmee'] + $terms)->error)->toBe('invalid')
+        ->and(DB::table('avoucher_treatment_rules')->count() + DB::table('avoucher_treatment_proposals')->count())->toBe(0)
+        // Without an entity the rule is the site's issuer's and leaves the older card alone.
+        ->and(avoucherPersonCall('treatmentApprove', $terms)['data'])->toMatchArray(['classified' => 1])
+        ->and($treatments->latest($new->id)->treatment)->toBe('multi_purpose')
+        ->and($treatments->latest($old['id'])->treatment)->toBe('unknown')
+        // Named, the older issuer's cards are decided too, and no stored issuer changes.
+        ->and(avoucherPersonCall('treatmentApprove', ['entity' => 'shop'] + $terms)['data'])->toMatchArray(['classified' => 1])
+        ->and($treatments->latest($old['id'])->toArray())->toMatchArray(['value' => 'multi_purpose', 'entity' => 'shop'])
+        ->and(DB::table('avoucher_codes')->orderBy('id')->pluck('issuer')->all())->toBe(['shop', 'acme']);
+});
+
+it('approves no proposal for an issuer the site no longer has', function () {
+    $proposal = avoucherMcpCall(Tools\TreatmentProposeTool::class, ['treatment' => 'multi_purpose', 'from' => '2026-12-01', 'reason' => 'Any goods'])['data']['proposal'];
+    app('config')->set('cms.settings.aVoucher.issuer', 'acme');
+    Illuminate\Container\Container::getInstance()->forgetInstance(Elcreator\aVoucher\GiftCards\GiftCardSettings::class);
+
+    expect(avoucherPersonError('treatmentProposalApprove', ['proposal' => $proposal['id'], 'cards' => 0, 'reason' => 'ok', 'confirm' => true])->error)->toBe('invalid')
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(0)
+        ->and(DB::table('avoucher_treatment_proposals')->value('status'))->toBe('open')
+        ->and(avoucherPersonCall('treatmentProposalDecline', ['proposal' => $proposal['id']])['data']['proposal']['status'])->toBe('declined');
+});
+
 it('stores an agent\'s proposal once, without classifying anything, and lets only a person decide it', function () {
     $card = avoucherCard(5000);
     avoucherCard(2500);
