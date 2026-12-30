@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+- Changed: with sCommerce 1.4.2 a gift card is refused while another payment of the order is pending, as a submitted SEPA debit
+  or one the provider did not answer; before, the order could be paid twice. The card is not debited and is free again.
+  [What ends such a payment](docs/paying-with-gift-cards.md#a-pending-payment-on-scommerce-142), and when staff can.
+- Changed: a card refused for that reason, with every sCommerce version, has its own text (`giftcard_payment_pending`); the
+  `error_code` stays `ORDER_PAY_IN_PROGRESS`. A pending row that covers the whole order gets it too, no longer "nothing is due".
 - Fixed: money put back onto a gift card (a cancelled order, `OrderRefunds`, `GiftCardRefunds`) is recorded in aFina Finance as
-  a refund of the card payment, in the same transaction and once per reference, with aFina 0.1.85 and later. Accounting
+  a refund of the card payment, in the same transaction and once per reference, with aFina 0.1.84 and later. Accounting
   packages now get a `PaymentRefunded` for it. If Finance refuses, the card is not credited. **Upgrade:** credits made
   before are not recorded afterwards; a later one of the same payment records its own amount only
   ([Refunds](docs/paying-with-gift-cards.md#refunds)). Own code that calls `GiftCardRefunds` directly locks the order row first.

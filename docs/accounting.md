@@ -21,7 +21,7 @@ Notes for the accountant and for the Dolibarr mapping, which belongs to aDolibar
 
 Since 0.4.0 each gift card payment is an aFina Finance capture with its own `PaymentCaptured` (method code `giftcard`),
 so an export that reads aFina payments sees it. Money put back onto a card is a
-[Finance refund](paying-with-gift-cards.md#refunds) of that capture, with its own `PaymentRefunded` (aFina 0.1.85 and later).
+[Finance refund](paying-with-gift-cards.md#refunds) of that capture, with its own `PaymentRefunded` (aFina 0.1.84 and later).
 
 ## Promo codes
 

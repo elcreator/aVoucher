@@ -113,8 +113,36 @@ With sCommerce after 1.4.2 these rules apply:
   refused while anything is on its way or unknown, since the method takes the whole amount sCommerce asks. The pay page
   still shows `ORDER_PAY_IN_PROGRESS` for a submitted payment of any amount. An older aFina, or one whose sCommerce bridge
   is off (`scommerce.enabled`) and so cannot tell which captures the ledger shows, works as described above.
+- **What the customer reads.** A refused card answers `ORDER_PAY_IN_PROGRESS` with "Another payment for this order is still
+  being processed. Try your gift card again when it has finished."
 - **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
   A second gift card click finds nothing due, or pays only what is still due.
+
+### A pending payment on sCommerce 1.4.2
+
+With sCommerce 1.4.2 a gift card is refused while another payment of the order is pending, whatever its amount: nothing is
+debited, the card is free again and the customer reads the text above (`ORDER_PAY_IN_PROGRESS`). This is checked under
+the order lock, before each card, on aVoucher's link and on the sCommerce pay link. Other methods are not refused.
+
+| Payment | Is it pending? | What ends it |
+| --- | --- | --- |
+| Submitted, the money on its way (`processing`, such as a SEPA debit) | yes | The provider reports that it succeeded or failed: its notification, or the lookup of `afina:finance:recover` |
+| Captured by aFina, not in the sCommerce ledger yet | yes, with aFina's locked read | The delivery of the capture, normally within a minute (`afina:deliver`) |
+| Unclear: the provider did not answer when it was opened, or it is from before aFina stored stages | yes, with aFina's locked read | The provider's notification, or the customer starting that payment again |
+| A `pending` row of the sCommerce ledger, which another payment package wrote | yes | That package, or a manager on the order screen, see below |
+| A payment page the customer only opened | no | The card is taken. Money that arrives after all is recorded as an overpayment |
+| `authorized` in the sCommerce ledger | no | The card takes what is due beyond it |
+
+**Can staff end a pending payment?** Only in some cases:
+
+- **On aFina's Payments tab**, *Cancel payment* (permission `afina_manage`, a reason and a confirmation) ends a pending
+  payment the provider has answered, if the provider's package supports it. aFinaStripe and aFinaPayPal (0.1.11) do not:
+  there, cancel the payment in the provider's own dashboard where the provider allows it. aFina then learns it from the
+  notification or the lookup. aFina refuses to cancel an unclear payment.
+- **On the order screen of sCommerce 1.4.2**, *Cancel* on a `pending` row of the ledger (permission
+  `scommerce_payment_cancel`), if the payment method saved in the order supports cancelling. aFina's methods do not, and
+  their pending payments have no row there.
+- **Otherwise** the order waits for the provider. The customer can still pay with another method.
 
 ## aFina Finance
 
@@ -247,7 +275,7 @@ Money paid by gift card goes back onto the card, never out as cash:
   `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor, $reason)`, or
   `Redemption\GiftCardRefunds::creditBack()` for one redemption. Both credit at most what was paid and are idempotent
   by reference.
-- **aFina Finance.** With aFina 0.1.85 and later every credit is recorded with `InternalPayments::refund()` as a confirmed
+- **aFina Finance.** With aFina 0.1.84 and later every credit is recorded with `InternalPayments::refund()` as a confirmed
   refund of the card payment, once per reference, with one canonical `PaymentRefunded`: `provider` `giftcard`,
   `provider_ref` the credit id, `parent_provider_ref` the redemption id. Consumers such as aZoho or aDolibarr get it
   like the refund of any other payment. They also see `$reason`, so put no personal data in it. aFina's ledger consumer

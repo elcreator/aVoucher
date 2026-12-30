@@ -54,6 +54,7 @@ return [
     'order_pay_method_unavailable' => 'This payment method cannot be used for this order.',
     'order_pay_in_progress' => 'Your earlier payment is on its way. Please wait until it arrives before you pay again.',
     'order_pay_failed' => 'The payment could not be started. Please try again.',
+    'giftcard_payment_pending' => 'Another payment for this order is still being processed. Try your gift card again when it has finished.',
     'giftcard_payment_failed' => 'The gift card payment failed. Your card was not charged; please try again.',
 
     'promo_field' => 'Promo code',
