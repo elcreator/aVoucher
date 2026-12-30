@@ -113,8 +113,36 @@ With sCommerce after 1.4.2 these rules apply:
   refused while anything is on its way or unknown, since the method takes the whole amount sCommerce asks. The pay page
   still shows `ORDER_PAY_IN_PROGRESS` for a submitted payment of any amount. An older aFina, or one whose sCommerce bridge
   is off (`scommerce.enabled`) and so cannot tell which captures the ledger shows, works as described above.
+- **What the customer reads.** A refused card answers `ORDER_PAY_IN_PROGRESS` with "Another payment for this order is still
+  being processed. Try your gift card again when it has finished."
 - **Clicking twice.** The second click finds the method already saved, and an aFina method answers with the same payment.
   A second gift card click finds nothing due, or pays only what is still due.
+
+### A pending payment on sCommerce 1.4.2
+
+With sCommerce 1.4.2 a gift card is refused while another payment of the order is pending, whatever its amount: nothing is
+debited, the card is free again and the customer reads the text above (`ORDER_PAY_IN_PROGRESS`). This is checked under
+the order lock, before each card, on aVoucher's link and on the sCommerce pay link. Other methods are not refused.
+
+| Payment | Is it pending? | What ends it |
+| --- | --- | --- |
+| Submitted, the money on its way (`processing`, such as a SEPA debit) | yes | The provider reports that it succeeded or failed: its notification, or the lookup of `afina:finance:recover` |
+| Captured by aFina, not in the sCommerce ledger yet | yes, with aFina's locked read | The delivery of the capture, by the next runs of `afina:deliver` |
+| Unclear: the provider did not answer when it was opened, or it is from before aFina stored stages | yes, with aFina's locked read | The provider's notification, or the customer starting that payment again |
+| A `pending` row of the sCommerce ledger, which another payment package wrote | yes | That package, or a manager on the order screen, see below |
+| A payment page the customer only opened | no | The card is taken. Money that arrives after all is recorded as an overpayment |
+| `authorized` in the sCommerce ledger | no | The card takes what is due beyond it |
+
+**Can staff end a pending payment?** Only in some cases:
+
+- **On aFina's Payments tab**, *Cancel payment* (permission `afina_manage`, a reason and a confirmation) ends a pending
+  payment the provider has answered, if the provider's package supports it. aFinaStripe and aFinaPayPal (0.1.11) do not:
+  there, cancel the payment in the provider's own dashboard where the provider allows it. aFina then learns it from the
+  notification or the lookup. aFina refuses to cancel an unclear payment.
+- **On the order screen of sCommerce 1.4.2**, *Cancel* on a `pending` row of the ledger (permission
+  `scommerce_payment_cancel`), if the payment method saved in the order supports cancelling. aFina's methods do not, and
+  their pending payments have no row there.
+- **Otherwise** the order waits for the provider. The customer can still pay with another method.
 
 ## aFina Finance
 
@@ -157,7 +185,8 @@ The provider key is the one aFina's ledger consumer (`afina/scommerce/ledger.v1`
 finds the row and adds none, so the order is not counted as paid twice.
 
 A refund back onto a card is a `refund` / `refunded` row with providerRef the credit id (`avoucher_credits.uuid`) and
-`parentProviderRef` the redemption id.
+`parentProviderRef` the redemption id. Its `metadata` names the Finance refund: `afina_payment_id`, `afina_fact_id`,
+`afina_refund_id`.
 
 The card debit, the journal entry, the Finance capture with its event and the ledger row are written in one
 transaction. If the ledger or Finance refuses, all of them are rolled back and the hold stays, so a retry records the
@@ -242,18 +271,32 @@ Money paid by gift card goes back onto the card, never out as cash:
 - **Cancelled order.** When an sCommerce order is cancelled (`sCommerce.OrderCancelled`), every card payment of the
   order is credited back, with a `refund` row in the ledger. Switch this off with `redeem.credit_on_cancel = false`. Only
   the card part is credited; money paid by another method is refunded through that method.
-- **Extension point.** aFina Finance has no refund event yet. A future refund subscriber or a manager action calls
-  `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor)`, or
+- **Extension point.** The site's own code calls
+  `Elcreator\aVoucher\SCommerce\OrderRefunds::refund($order, $amountMinor, $reference, $actor, $reason)`, or
   `Redemption\GiftCardRefunds::creditBack()` for one redemption. Both credit at most what was paid and are idempotent
   by reference.
-- **Lock order.** A refund locks the order row first, then each redemption and its card: the order a payment takes
-  them in, so a refund and a payment of the same order queue instead of deadlocking. A caller of `creditBack()` whose
-  ledger callback writes to the order locks the order row first, in a transaction around the call.
+- **aFina Finance.** With aFina 0.1.84 and later every credit is recorded with `InternalPayments::refund()` as a confirmed
+  refund of the card payment, once per reference, with one canonical `PaymentRefunded`: `provider` `giftcard`,
+  `provider_ref` the credit id, `parent_provider_ref` the redemption id. Consumers such as aZoho or aDolibarr get it
+  like the refund of any other payment. They get the fixed reason `gift_card_credit`;
+  `$reason` stays in aVoucher. aFina's ledger consumer
+  finds the `refund` row of `OrderRefunds` and adds none; for a bare `creditBack()` of an sCommerce order it writes the row.
+- **All or nothing.** The card, the movement, the Finance refund and the ledger row are written in one transaction. If
+  Finance or the ledger refuses, nothing is credited and a warning is logged for a cancelled order; the same call can be
+  repeated. Finance refuses, for example, when something else already refunded the card payment there.
+- **What Finance is not told.** Payments it does not know (from before 0.4.0) are credited as before, and so is
+  everything with an older aFina. Credits made before this version was installed are not recorded afterwards, also not
+  when their call is repeated. A later credit of the same payment records its own amount only, so Finance then shows less
+  refunded than the card got back: 40.00 paid, 10.00 credited before the update and 30.00 after it give 30.00 refunded in
+  Finance. The card, `avoucher_credits` and the sCommerce ledger show the whole 40.00; correct the books by hand.
+- **Lock order.** A refund locks the order row first, then each redemption and its card, then aFina's money of the order. A
+  payment also starts with the order row, so a refund and a payment of the same order queue instead of deadlocking. A caller
+  of `creditBack()` or `GiftCardRefunds::creditOrder()` locks the order row first, in a transaction around the call.
 - **Expired or voided card.** The card keeps its expiry and status. Extend or reissue the card by hand if the customer
   should be able to spend the credit. To extend it, set
   `avoucher_codes.expires_at` to a later day: the card is then valid to the end of that day in its time zone.
 
-Voiding the unused cards of a refunded order (the order that **sold** the cards) also waits for that refund event.
+Voiding the unused cards of a refunded order (the order that **sold** the cards) is not done by itself.
 `GiftCardVoids::voidUnused()` is its extension point. It voids cards that are still unspent and keeps partly spent ones
 for the operator.
 

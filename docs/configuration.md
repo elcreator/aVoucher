@@ -46,7 +46,7 @@ Values are clamped when read: counts and minutes are at least 1, `valid_days` is
 | Key | Environment variable | Type, default | Meaning |
 | --- | --- | --- | --- |
 | `enabled` | `AVOUCHER_ENABLED` | bool, `true` | When `false`, aVoucher registers nothing in the core except its data subject listener and the `avoucher:recipient:erase` command: no event consumers, payment source or method, snippets, routes, commands, Manager pages or MCP tools. Migrations, config and language files stay. See [Turning the package off](../README.md#turning-the-package-off). |
-| `issuer` | `AVOUCHER_ISSUER` | string, `shop` | Who issues the codes. Stored with every code; one shop today. |
+| `issuer` | `AVOUCHER_ISSUER` | string, `shop` | Who issues the codes: one issuer per site, stored with every code. Set it before the first card is sold; [cards of another issuer](gift-cards.md#another-issuer) keep theirs. |
 | `key` | `AVOUCHER_KEY` | string, empty | 32 random bytes (base64 or 64 hex characters) that key the code lookup hashes and guest links. Empty: a key is generated once and stored encrypted with the aFina secret. Never change it once codes exist. See [How codes are stored](gift-cards.md#how-codes-are-stored). |
 | `codes.length` | `AVOUCHER_CODE_LENGTH` | int, `16` | Characters per code without separators. At least 12. |
 | `codes.group` | none | int, `4` | Group size the code is shown in, for example `ABCD-EFGH-IJKL-MNOP`. |

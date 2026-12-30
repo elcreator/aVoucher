@@ -54,6 +54,7 @@ return [
     'order_pay_method_unavailable' => 'This payment method cannot be used for this order.',
     'order_pay_in_progress' => 'Your earlier payment is on its way. Please wait until it arrives before you pay again.',
     'order_pay_failed' => 'The payment could not be started. Please try again.',
+    'giftcard_payment_pending' => 'Another payment for this order is still being processed. Try your gift card again when it has finished.',
     'giftcard_payment_failed' => 'The gift card payment failed. Your card was not charged; please try again.',
 
     'promo_field' => 'Promo code',
@@ -148,7 +149,7 @@ return [
     'page_invalid_treatment' => 'Nothing was changed: choose a treatment.',
     'page_invalid_from' => 'Nothing was changed: enter the first day the rule applies.',
     'page_invalid_sku' => 'Nothing was changed: the SKU is too long.',
-    'page_invalid_entity' => 'Nothing was changed: the issuer is too long.',
+    'page_invalid_entity' => 'Nothing was changed: this site has one issuer, and no gift card carries the one entered.',
 
     'error_minimisation_policy_missing' => 'The aVoucher consumer received the payment without the order link. Remove any minimisation policy configured for it, or allow the order link, then redeliver.',
     'error_order_source_missing' => 'No order source is available. Install or enable an order source such as sCommerce, then redeliver.',

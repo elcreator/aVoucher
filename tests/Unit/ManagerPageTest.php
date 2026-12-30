@@ -257,6 +257,10 @@ it('shows the treatment rules and adds one, escaping what people typed', functio
     avoucherPagePost('treatments/approve', ['from' => '', 'sku' => 'SPA-1'] + $form);
     expect(avoucherPage())->toContain('enter the first day')->toContain('value="SPA-1"')->toContain('<option value="multi_purpose"  selected')
         ->and(DB::table('avoucher_treatment_rules')->count())->toBe(2);
+
+    avoucherPagePost('treatments/approve', ['entity' => 'shpo'] + $form);
+    expect(avoucherPage())->toContain('this site has one issuer, and no gift card carries the one entered')->toContain('value="shpo"')
+        ->and(DB::table('avoucher_treatment_rules')->count())->toBe(2);
 });
 
 /** A proposal over the agents' channel; McpToolsTest covers the tool itself. */

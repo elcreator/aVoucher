@@ -82,8 +82,21 @@ then fails permanently with the first code; the error text names the line, never
   `avoucher_keys`, encrypted with the aFina secret. Rotating `AFINA_SECRET` (with `AFINA_SECRET_PREVIOUS`) keeps it
   readable. Purpose keys (code lookup, guest links, recipient index) are derived from it with HKDF. Never change
   `AVOUCHER_KEY` once codes exist.
-- Every code records its `issuer` (`shop` today, set by `issuer`), so a future marketplace can let sellers issue their own.
+- Every code records its `issuer`. A site has one: the configured `issuer` (`shop` by default), see [Another issuer](#another-issuer).
 - `avoucher_journal` logs every action (issued, mailed, resent, voided, recipient erased) with ids and amounts only.
+
+### Another issuer
+
+A site issues all its gift cards as one issuer, the setting `issuer` (`AVOUCHER_ISSUER`). When the setting changes, new
+cards get the new issuer and nothing stored is rewritten. Cards that carry another issuer
+
+- stay valid: they pay, are credited, expire and are listed like any other card, and their movements keep their issuer as `entity`;
+- keep the treatment they have. A rule reaches a card only by the issuer stored with it, so a rule for the new issuer does
+  not decide them. For cards not decided yet, enter their issuer in *Issuer* when you add the rule on the
+  [manager page](#the-manager-page);
+- are never given to another issuer. Set `issuer` once, before the first card is sold.
+
+A rule or a proposal for an issuer that is neither the configured one nor on any gift card is refused: no card could match it.
 
 ## Delivery
 

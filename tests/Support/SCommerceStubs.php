@@ -272,6 +272,11 @@ namespace Seiger\sCommerce\Payment {
             });
         }
 
+        public function recordRefunded(Model $order, float $amount, string $currency, string $provider, string $refundRef, ?string $parentProviderRef = null, array $metadata = []): LedgerResult
+        {
+            return $this->record($order, new LedgerEntry('refund', 'refunded', $amount, $currency, $provider, $refundRef, $parentProviderRef, $metadata));
+        }
+
         public function findByProviderRef(string $provider, string $providerRef): ?object
         {
             return DB::table('s_order_payments')->where('provider', $provider)->where('provider_ref', $providerRef)->first();

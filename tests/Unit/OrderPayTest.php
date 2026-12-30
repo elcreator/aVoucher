@@ -508,8 +508,8 @@ it('finds a submitted payment behind any number of newer attempts', function () 
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(1000);
 });
 
-it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link, bool $locked) {
-    avoucherShopVersion(true);
+it('takes no card money when an earlier payment is submitted between the check and the lock', function (string $link, bool $locked, bool $updated) {
+    avoucherShopVersion($updated);
     avoucherKernelRead($locked);
     $card = avoucherCard(5000);
     $order = avoucherPlaced('giftcard');
@@ -526,7 +526,7 @@ it('takes no card money when an earlier payment is submitted between the check a
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
         // The card is free for another order.
         ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
-})->with(['own link', 'sCommerce pay link'])->with('kernel read');
+})->with(['own link', 'sCommerce pay link'])->with('kernel read')->with('shop');
 
 it('debits for a card only what no money on its way brings, and nothing while a part of it is unknown', function (Closure $meanwhile, array $outcomes, bool $locked) {
     avoucherShopVersion(true);
@@ -554,8 +554,8 @@ it('debits for a card only what no money on its way brings, and nothing while a 
     'submitted in another currency' => [fn (FakeOrder $o) => avoucherAttempt($o, 'processing', 3000, 'USD'), [[null, 9000], [null, 9000]]],
 ])->with('kernel read');
 
-it('pays with one card after another without counting the first as money on its way', function (bool $locked) {
-    avoucherShopVersion(true);
+it('pays with one card after another without counting the first as money on its way', function (bool $locked, bool $updated) {
+    avoucherShopVersion($updated);
     avoucherKernelRead($locked);
     $cards = [avoucherCard(2000), avoucherCard(5000)];
     $order = avoucherPlaced('giftcard');
@@ -565,7 +565,7 @@ it('pays with one card after another without counting the first as money on its 
 
     expect($result['giftcard']['paid'])->toBe('70.00')
         ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '20.00'], ['giftcard-live', '50.00']]);
-})->with('kernel read');
+})->with('kernel read')->with('shop');
 
 it('changes no method while a capture is not in the ledger yet or a payment is unclear', function (Closure $meanwhile) {
     avoucherShopVersion(true);
@@ -610,6 +610,93 @@ it('takes nothing and changes no method when aFina cannot lock the money of the 
         ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(9000);
 });
 
+it('refuses a gift card on sCommerce 1.4.2 while another payment of the order is pending, and takes it once that ended', function (string $link, bool $locked) {
+    avoucherShopVersion(false);
+    avoucherKernelRead($locked);
+    $card = avoucherCard(5000);
+    $order = avoucherPlaced('gate_card');
+    $attempt = avoucherAttempt($order, 'processing', 3000);
+    $pay = fn (): array => $link === 'own link' ? app(OrderPay::class)->giftCard($order->identifier, $card['code'])
+        : app(sCheckout::class)->payOrder('giftcard', ['order' => $order->identifier, 'giftcard_code' => $card['code']]);
+
+    // A second try is refused the same way: nothing is left behind by the first one.
+    foreach ([$pay(), $pay()] as $refused) {
+        expect($refused)->toMatchArray(['success' => false, 'error_code' => OrderPay::IN_PROGRESS,
+            'message' => 'Another payment for this order is still being processed. Try your gift card again when it has finished.'] + ($link === 'own link' ? ['code' => 409] : []))
+            ->and(avoucherPaidRows($order))->toBe([])
+            ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(5000)
+            ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+            ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
+    }
+
+    DB::table('afina_payments')->where('uuid', $attempt)->update(['status' => 'failed', 'pending_stage' => null]);
+
+    expect($pay()['giftcard']['paid'])->toBe('50.00')
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(0);
+})->with(['own link', 'sCommerce pay link'])->with('kernel read');
+
+it('frees the cards held in the session when another payment of the order is pending', function (bool $locked, bool $updated) {
+    avoucherShopVersion($updated);
+    avoucherKernelRead($locked);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('giftcard');
+    avoucherAttempt($order, 'processing');
+    avoucherRedeemer()->apply($card['code']);
+
+    expect(avoucherCardRow($card['id'])->held_minor)->toBeGreaterThan(0)
+        ->and(app(OrderPay::class)->giftCard($order->identifier, null))->toMatchArray(['error_code' => OrderPay::IN_PROGRESS, 'code' => 409])
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0)
+        ->and($_SESSION['aVoucher']['giftcards'] ?? [])->toBe([]);
+})->with('kernel read')->with('shop');
+
+it('takes no part of an order by gift card on sCommerce 1.4.2 beside money on its way or unknown, but leaves an opened page alone', function (Closure $meanwhile, array $paid, bool $locked) {
+    avoucherShopVersion(false);
+    avoucherKernelRead($locked);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('gate_card');
+    $meanwhile($order);
+    $paid = $paid[$locked ? 0 : 1];
+
+    $result = app(OrderPay::class)->giftCard($order->identifier, $card['code']);
+
+    expect($result['giftcard']['paid'] ?? $result['error_code'])->toBe($paid ?? OrderPay::IN_PROGRESS)
+        ->and(avoucherPaidRows($order))->toBe($paid === null ? [] : [['giftcard-live', $paid]])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe($paid === null ? 9000 : 1000)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+})->with([
+    'a submitted part' => [fn (FakeOrder $o) => avoucherAttempt($o, 'processing', 3000), [null, null]],
+    'submitted in another currency' => [fn (FakeOrder $o) => avoucherAttempt($o, 'processing', 3000, 'USD'), [null, null]],
+    // Before aFina's locked read these were not seen.
+    'a part captured, not in the ledger yet' => [fn (FakeOrder $o) => avoucherUnrecordedCapture($o, 3000), [null, '80.00']],
+    'a create without an answer' => [fn (FakeOrder $o) => avoucherAttempt($o, null, status: 'created'), [null, '80.00']],
+    'a page only opened' => [fn (FakeOrder $o) => avoucherAttempt($o, 'awaiting_customer'), ['80.00', '80.00']],
+])->with('kernel read');
+
+it('refuses a gift card on sCommerce 1.4.2 while the shop ledger shows a pending payment, until staff cancel it', function (float $pending) {
+    avoucherShopVersion(false);
+    $card = avoucherCard(9000);
+    $order = avoucherPlaced('gate_card');
+    (new PaymentFlow())->record($order, new LedgerEntry('final', 'pending', $pending, 'EUR', 'mock-live', 'pi_1'));
+    avoucherRedeemer()->apply($card['code']);
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, null))->toMatchArray(['error_code' => OrderPay::IN_PROGRESS, 'code' => 409,
+        'message' => 'Another payment for this order is still being processed. Try your gift card again when it has finished.'])
+        ->and(avoucherCardRow($card['id'])->balance_minor)->toBe(9000)
+        ->and(avoucherCardRow($card['id'])->held_minor)->toBe(0);
+
+    DB::table('s_order_payments')->where('provider_ref', 'pi_1')->update(['status' => 'canceled']);
+
+    expect(app(OrderPay::class)->giftCard($order->identifier, $card['code'])['giftcard']['paid'])->toBe('80.00');
+})->with(['all of it' => [80.0], 'a part of it' => [30.0]]);
+
+it('still opens another method on sCommerce 1.4.2 while a payment is pending', function () {
+    avoucherShopVersion(false);
+    $order = avoucherPlaced('gate_card');
+    avoucherAttempt($order, 'processing');
+
+    expect(app(OrderPay::class)->other('gate_bank', ['order' => $order->identifier])['success'])->toBeTrue();
+});
+
 it('debits only what no other payment reserved between the request and the lock', function (bool $updated, string $status, float $reserved, array $paid, int $balance) {
     avoucherShopVersion($updated);
     $card = avoucherCard(9000);
@@ -629,8 +716,8 @@ it('debits only what no other payment reserved between the request and the lock'
     'a part authorized' => ['authorized', 50.0, [['giftcard-live', '30.00']], 6000],
 ]);
 
-it('stops at the next card when an earlier payment is submitted after the first one was debited', function () {
-    avoucherShopVersion(true);
+it('stops at the next card when an earlier payment is submitted after the first one was debited', function (bool $updated) {
+    avoucherShopVersion($updated);
     $cards = [avoucherCard(2000), avoucherCard(5000)];
     $order = avoucherPlaced('giftcard');
     $attempt = avoucherAttempt($order, 'awaiting_customer');
@@ -648,7 +735,7 @@ it('stops at the next card when an earlier payment is submitted after the first 
         ->and(avoucherPaidRows($order))->toBe([['giftcard-live', '20.00']])
         ->and(avoucherCardRow($cards[1]['id'])->balance_minor)->toBe(5000)
         ->and(avoucherCardRow($cards[1]['id'])->held_minor)->toBe(0);
-});
+})->with('shop');
 
 it('collects nothing twice while another method has the money reserved', function () {
     avoucherShopVersion(true);

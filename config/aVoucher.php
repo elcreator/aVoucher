@@ -9,7 +9,7 @@ return [
     // Off: nothing is registered in the core except the data subject (erasure and export) listener.
     'enabled' => (bool) env('AVOUCHER_ENABLED', true),
 
-    // Who issues the codes. A single shop today; kept per code so sellers of a future marketplace can issue their own.
+    // Who issues the codes: one issuer per site, kept with every code. Set it before the first card is sold.
     'issuer' => (string) env('AVOUCHER_ISSUER', 'shop'),
 
     // Optional 32 random bytes (base64 or 64 hex characters) keying the code lookup hashes and guest links.

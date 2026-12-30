@@ -9,8 +9,8 @@ use Elcreator\aVoucher\Codes\CodeStatus;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Extension point for refunds: voids the unused cards of a refunded order. aFina Finance has no
- * refund event yet, so nothing calls this automatically; a refund subscriber will.
+ * Extension point for refunds: voids the unused cards of a refunded order. Nothing calls this
+ * automatically; the site's own code does.
  * A card already (partly) spent is kept for the operator to settle.
  */
 final class GiftCardVoids

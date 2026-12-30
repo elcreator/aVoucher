@@ -151,7 +151,7 @@ final class GiftCardCheckout
         $request = $this->request($order, $data);
 
         if (is_string($request)) {
-            return self::refusal($request);
+            return $request === OrderPay::IN_PROGRESS ? $this->inProgress() : self::refusal($request);
         }
 
         $code = $data['giftcard_code'] ?? null;
@@ -198,19 +198,11 @@ final class GiftCardCheckout
                 $capture = DB::transaction(function () use ($order, $hold, $left, $sessionHash, $orderId, $request, $environment, &$due, &$onItsWay): ?Capture {
                     // The order row first, then the card's: concurrent payments of one order queue
                     // here and each debits at most what the order still owes after the others, and what
-                    // none of them has reserved since the request.
+                    // none of them has reserved since the request. Asked here, as the customer may have
+                    // submitted an earlier payment since, or a capture may not be in the shop's ledger yet.
                     $locked = $this->payable->lock($order);
-                    $receivable = $locked === null ? 0 : $this->payable->receivableMinor($locked);
-                    $due = min($left, $receivable);
+                    $due = $locked === null ? 0 : min($left, $this->payable->cardMinor($locked, $request['currency']));
                     $onItsWay = $due <= 0 && $locked !== null && $this->payable->dueMinor($locked) > 0;
-
-                    // Asked again here: the customer may have submitted an earlier payment since the request, or a
-                    // capture may not be in the shop's ledger yet. Unknown takes nothing.
-                    if ($due > 0 && $this->payable->savedMethodOnly()) {
-                        $coming = $this->payable->comingMinor($locked, $request['currency']);
-                        $due = $coming === null ? 0 : min($left, $receivable - $coming);
-                        $onItsWay = $due <= 0;
-                    }
 
                     return $due <= 0 ? null : $this->balance->capture($hold->uuid, $due, $sessionHash, self::ORDER_SOURCE, $orderId, $request['kind'],
                         fn (Capture $capture) => $this->record($order, $capture, $environment));
@@ -333,7 +325,8 @@ final class GiftCardCheckout
             $installment = PaymentSchedule::nextPayment($order, (new PaymentFlow())->summary($order));
 
             if ($installment === null || !PaymentSchedule::isDue($installment, $order)) {
-                return self::NOTHING_DUE;
+                // sCommerce leaves pending payments out of what it asks for; the order still owes the money.
+                return $installment === null && $this->payable->pendingInShop($order) && $this->payable->dueMinor($order) > 0 ? OrderPay::IN_PROGRESS : self::NOTHING_DUE;
             }
 
             $request = PaymentSchedule::paymentRequest($order, $installment);
@@ -373,8 +366,23 @@ final class GiftCardCheckout
         return $order !== null && $order->getAttribute('deleted_at') === null ? $order : null;
     }
 
+    /**
+     * The refusal while another payment of the order is pending. The cards are free for another order, as when the
+     * payment is found under the order lock.
+     */
+    public function inProgress(): array
+    {
+        foreach ($this->redeemer->holds() as $hold) {
+            $this->redeemer->remove($hold->uuid);
+        }
+
+        return self::refusal(OrderPay::IN_PROGRESS);
+    }
+
     private static function refusal(string $code): array
     {
-        return ['success' => false, 'message' => (string) __('aVoucher::global.' . strtolower($code)), 'error_code' => $code];
+        $text = $code === OrderPay::IN_PROGRESS ? 'giftcard_payment_pending' : strtolower($code);
+
+        return ['success' => false, 'message' => (string) __('aVoucher::global.' . $text), 'error_code' => $code];
     }
 }

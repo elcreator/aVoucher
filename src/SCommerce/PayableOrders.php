@@ -160,6 +160,30 @@ final class PayableOrders
             ->minor($currency);
     }
 
+    /**
+     * What a gift card may take of the locked order: what is receivable without the money on its way; nothing while a part of
+     * that is unknown. With sCommerce 1.4.2 nothing while any other payment of the order is pending, whatever its amount.
+     * Call it where comingMinor() may be called.
+     */
+    public function cardMinor(Model $locked, string $currency): int
+    {
+        $receivable = $this->receivableMinor($locked);
+
+        if ($receivable <= 0 || (!$this->savedMethodOnly() && $this->pendingInShop($locked))) {
+            return 0;
+        }
+
+        $coming = $this->comingMinor($locked, $currency);
+
+        return $coming === null || ($coming > 0 && !$this->savedMethodOnly()) ? 0 : max(0, $receivable - $coming);
+    }
+
+    /** Whether the sCommerce ledger shows a payment of the order that has neither succeeded nor failed. */
+    public function pendingInShop(Model $order): bool
+    {
+        return (new PaymentFlow())->summary($order)->pendingMinor > 0;
+    }
+
     /** The id of the order's newest aFina payment; null when it has none. */
     public function newestPayment(Model $order): ?string
     {

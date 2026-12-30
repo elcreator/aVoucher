@@ -54,6 +54,7 @@ use Elcreator\aVoucher\Promo\PromoUsage;
 use Elcreator\aVoucher\Privacy\RecipientResolver;
 use Elcreator\aVoucher\Redemption\AttemptLimiter;
 use Elcreator\aVoucher\Redemption\CheckoutSession;
+use Elcreator\aVoucher\Redemption\FinanceRefunds;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
 use Elcreator\aVoucher\Redemption\GiftCardRedeemer;
 use Elcreator\aVoucher\Redemption\GiftCardRefunds;
@@ -180,7 +181,9 @@ class aVoucherServiceProvider extends ServiceProvider
                 }
             },
         ));
-        $this->app->singleton(GiftCardBalance::class);
+        $this->app->singleton(GiftCardBalance::class, static fn ($app) => new GiftCardBalance(
+            $app->make(Journal::class), $app->make(LiabilityLedger::class), static fn (): ?FinanceRefunds => FinanceRefunds::find($app),
+        ));
         $this->app->singleton(GiftCardRefunds::class);
         $this->app->singleton(GiftCardRedeemer::class, static fn ($app) => new GiftCardRedeemer(
             $app->make(CodeRepository::class),

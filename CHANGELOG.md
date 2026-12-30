@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Changed: with sCommerce 1.4.2 a gift card is refused while another payment of the order is pending, as a submitted SEPA debit
+  or one the provider did not answer; before, the order could be paid twice. The card is not debited and is free again.
+  [What ends such a payment](docs/paying-with-gift-cards.md#a-pending-payment-on-scommerce-142), and when staff can.
+- Changed: a card refused for that reason, with every sCommerce version, has its own text (`giftcard_payment_pending`); the
+  `error_code` stays `ORDER_PAY_IN_PROGRESS`. A pending row that covers the whole order gets it too, no longer "nothing is due".
+- Changed: a site has one issuer of gift cards, the setting `issuer`. A treatment rule or proposal for another one is refused,
+  unless gift cards sold earlier carry it. No stored issuer changes; cards of another one stay valid and are decided by rules
+  for their own issuer ([Another issuer](docs/gift-cards.md#another-issuer)).
+- Fixed: money put back onto a gift card (a cancelled order, `OrderRefunds`, `GiftCardRefunds`) is recorded in aFina Finance as
+  a refund of the card payment, in the same transaction and once per reference, with aFina 0.1.84 and later. Accounting
+  packages now get a `PaymentRefunded` for it. If Finance refuses, the card is not credited. **Upgrade:** credits made
+  before are not recorded afterwards; a later one of the same payment records its own amount only
+  ([Refunds](docs/paying-with-gift-cards.md#refunds)). Own code that calls `GiftCardRefunds` directly locks the order row first.
+
 - Changed: with an aFina that has `PackageMails`, gift card e-mails of the built-in mailer go through aFina and show on
   its E-mail tab, without codes, link or clear address. A mailer the site bound, or an older aFina, works as before.
   **Upgrade:** a mailer class put in place of EVO's `MODxMailer` is no longer used for these e-mails with such an aFina;
