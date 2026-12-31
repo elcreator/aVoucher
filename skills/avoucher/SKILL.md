@@ -44,6 +44,10 @@ balance, or to find out a full code: there is no tool for that, by design.
 - aVoucher uses aFina's permissions: reading needs `afina_view` and the
   `mcp:read` / `mcp:call` scopes. Changes need `afina_manage`, eMCP write tools
   enabled and `mcp:write`.
+- When only `evo.tools.*` are listed, the connection is compact (`/mcp/compact`): the tools
+  named here are operations. `evo.tools.search` with `{"package": "avoucher", "detail": "names"}` lists
+  them, with `{"names": ["<operation>"]}` it gives the schema; call each through the `gateway` it
+  names, with the arguments shown here.
 
 ## Instructions
 
