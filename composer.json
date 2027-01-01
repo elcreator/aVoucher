@@ -9,7 +9,7 @@
     "ext-json": "*",
     "ext-openssl": "*",
     "evolution-cms/evolution": "^3.5.9",
-    "elcreator/afina": "@dev"
+    "elcreator/afina": "^0.1.85 || dev-main"
   },
   "require-dev": {
     "pestphp/pest": "^4.0"

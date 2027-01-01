@@ -352,5 +352,11 @@ namespace AvoucherTests\Mcp {
         {
             return new SchemaField(implode('|', $types));
         }
+
+        /** Part of the contract since Laravel 13 (Evolution CMS 3.6). */
+        public function anyOf(\Closure|array $schemas)
+        {
+            return new SchemaField('anyOf');
+        }
     }
 }
