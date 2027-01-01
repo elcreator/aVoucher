@@ -125,7 +125,12 @@ it('accepts no full code and repeats none in the page, a link, a form or a redir
         expect(avoucherPagePost('cards/void', $form)->getTargetUrl())->not->toContain($code)
             ->and(avoucherPage(['card' => $card['uuid']]))->toContain('value="code [code]"')->not->toContain($code)
             ->and(avoucherPagePost('cards/void', ['card' => $code] + $form)->getTargetUrl())->not->toContain($code)
+            ->and(json_encode($_SESSION))->not->toContain($code)
             ->and(avoucherPage())->not->toContain($code);
+
+        avoucherPagePost('cards/classify', avoucherCardForm('classify', $card['uuid'], ['from' => $code, 'treatment' => $code]));
+        expect(json_encode($_SESSION))->not->toContain($code)
+            ->and(avoucherPage(['card' => $card['uuid']]))->not->toContain($code);
 
         try {
             VoucherTab::operations($this->app)->giftcards(['card' => $code]);

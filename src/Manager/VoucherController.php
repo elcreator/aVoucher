@@ -146,8 +146,10 @@ final class VoucherController
                 $e->error === 'avoucher.proposal_changed' => ['page_proposal_changed', ''],
                 default => ['page_refused', $e->getMessage()],
             };
-            // A code typed into the reason is not shown again either.
-            $old = array_map(static fn (string $v) => mb_substr($v, 0, 500), array_intersect_key(['reason' => CodeMask::redact($in['reason'])] + $in, array_flip($keep)));
+            // A code typed into the reason or posted as another field of a card is not shown again either.
+            $in = ['reason' => CodeMask::redact($in['reason'])] + $in;
+            $in = isset($in['card']) ? array_map(CodeMask::redact(...), $in) : $in;
+            $old = array_map(static fn (string $v) => mb_substr($v, 0, 500), array_intersect_key($in, array_flip($keep)));
             PageNotice::keep(PageNotice::ERROR, $key, isset($e->extra['cards']) ? ['n' => (int) $e->extra['cards']] : [], $detail, $old);
             $query = VoucherTab::clean($again) + $query;
         }
