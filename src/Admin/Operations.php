@@ -96,12 +96,13 @@ final class Operations
         $this->access->require(Permissions::VIEW);
         $order = $this->text($a, 'order', 64);
         $last4 = $this->text($a, 'last4', 64);
+        $card = strtolower($this->text($a, 'card', 64));
         $review = $this->flag($a, 'review');
         $expired = $this->flag($a, 'expired');
         $environment = $this->environment($a);
 
-        if ((int) ($order !== '') + (int) ($last4 !== '') + (int) $review + (int) $expired !== 1) {
-            throw AdminFailure::invalid('order', 'Give one of order (the order id), last4 (the last 4 characters of the card code), review=true (cards whose treatment is unknown) or expired=true (expired cards that still owe money).');
+        if ((int) ($order !== '') + (int) ($last4 !== '') + (int) ($card !== '') + (int) $review + (int) $expired !== 1) {
+            throw AdminFailure::invalid('order', 'Give one of order (the order id), last4 (the last 4 characters of the card code), card (the card id), review=true (cards whose treatment is unknown) or expired=true (expired cards that still owe money).');
         }
 
         $cards = $this->app->make(GiftCardRepository::class);
@@ -117,13 +118,23 @@ final class Operations
                 'expiry_release' => $this->app->make(Expiries::class)->automatic() ? Expiries::AUTOMATIC : Expiries::MANUAL];
         } elseif ($order !== '') {
             $rows = $cards->forOrder($this->orderSource($a), $order, $environment);
+        } elseif ($card !== '') {
+            // Never echoed, as last4 below.
+            if (preg_match(self::UUID, $card) !== 1) {
+                throw AdminFailure::invalid('card', 'card is the card id (uuid), never the code.');
+            }
+
+            $row = $cards->byUuid($card);
+            $rows = $row === null || ($environment !== null && $row->environment !== $environment) ? [] : [$row];
         } else {
             // Never echoed: an argument that is longer may be a whole code.
             if (preg_match('/^[0-9A-Za-z]{4}$/D', $last4) !== 1) {
                 throw AdminFailure::invalid('last4', 'last4 is exactly the last 4 characters of the code, such as WP4C; never send the whole code.');
             }
 
-            $rows = $cards->forLast4($last4, $environment, self::CARD_LIMIT + 1);
+            $page = $this->int($a, 'page', 1, 1, 100000);
+            $rows = $cards->forLast4($last4, $environment, self::CARD_LIMIT + 1, ($page - 1) * self::CARD_LIMIT);
+            $extra = ['page' => $page, 'found' => $cards->countLast4($last4, $environment)];
         }
 
         $truncated = count($rows) > self::CARD_LIMIT;
@@ -472,7 +483,8 @@ final class Operations
 
     /**
      * Classifies one card from a day on (default: its issue day); a person only. Changing a known treatment needs
-     * `confirm`; movements already recorded keep the treatment they were recorded under.
+     * `confirm`; movements already recorded keep the treatment they were recorded under. `classification` is the
+     * decision the person was shown ('' for none): if another one is the latest by now, nothing is recorded.
      *
      * @param array<string, mixed> $a
      */
@@ -480,8 +492,8 @@ final class Operations
     {
         $this->writeGate();
         $this->access->require(Permissions::MANAGE);
-        $this->personOnly('Only a person decides how a card is treated: packages book by it and it cannot be undone. There is no page for one card yet, so this card waits for a person. '
-            . 'If a rule for its SKU would fit, propose it with avoucher.treatment.propose; a person approves it in the manager, ' . self::PAGE . '.');
+        $this->personOnly('Only a person decides how a card is treated: packages book by it and it cannot be undone. A person does it in the manager, ' . self::PAGE . '. '
+            . 'If a rule for its SKU would fit, propose it with avoucher.treatment.propose; a person approves it there.');
         $uuid = strtolower($this->required($a, 'card', 36));
 
         if (preg_match(self::UUID, $uuid) !== 1) {
@@ -505,6 +517,10 @@ final class Operations
             // Under the card lock, so a concurrent classification or movement sees this one complete.
             $this->app->make(GiftCardBalance::class)->lockCards([(int) $card->id]);
             $latest = $treatments->latest((int) $card->id);
+
+            if (array_key_exists('classification', $a) && $this->text($a, 'classification', 36) !== (string) $latest->uuid) {
+                throw new AdminFailure('avoucher.card_changed', 'The treatment of this card was decided meanwhile; read the card again.', 409);
+            }
 
             if ($latest->known() && $latest->treatment !== $treatment) {
                 $this->confirmed($a);
@@ -568,12 +584,17 @@ final class Operations
         ];
     }
 
-    /** @param array<string, mixed> $a */
+    /**
+     * Voids one unused card that no checkout holds; a person only. `amount_minor` (its balance) and `owed_minor`
+     * (what it owes in the books, less than the balance once its expiry was released) are what that person was shown.
+     *
+     * @param array<string, mixed> $a
+     */
     public function giftcardVoid(array $a): array
     {
         $this->writeGate(true);
         $this->access->require(Permissions::MANAGE);
-        $this->personOnly('Only a person voids a gift card: it cannot be undone. A person must do it, and there is no page for it yet, so the card stays as it is.');
+        $this->personOnly('Only a person voids a gift card: it cannot be undone. A person does it in the manager, ' . self::PAGE . '.');
         $uuid = strtolower($this->required($a, 'card', 36));
 
         if (preg_match(self::UUID, $uuid) !== 1) {
@@ -582,11 +603,15 @@ final class Operations
 
         $reason = $this->reason($a);
         $this->confirmed($a);
+        $amount = $this->confirmedMinor($a, 'amount_minor');
+        $owed = $this->confirmedMinor($a, 'owed_minor');
         $codes = $this->app->make(CodeRepository::class);
+        $ledger = $this->app->make(LiabilityLedger::class);
         $actor = $this->access->actorId();
+        // Before the transaction: a plain read inside it would fix a snapshot older than the card lock.
+        $codeId = DB::table('avoucher_codes')->where('uuid', $uuid)->value('id');
 
-        DB::transaction(function () use ($uuid, $codes, $actor, $reason): void {
-            $codeId = DB::table('avoucher_codes')->where('uuid', $uuid)->value('id');
+        DB::transaction(function () use ($uuid, $codeId, $codes, $ledger, $actor, $reason, $amount, $owed): void {
             // The card row lock orders this against holds and captures of the same card.
             $card = $codeId === null ? null : DB::table('avoucher_gift_cards')->where('code_id', $codeId)->lockForUpdate()->first();
 
@@ -606,11 +631,15 @@ final class Operations
                 throw AdminFailure::refused('The card is partly spent: only an unused card is voided here. The owner settles the rest by hand.');
             }
 
+            if ((int) $card->balance_minor !== $amount || ($ledger->owed((int) $codeId) ?? (int) $card->balance_minor) !== $owed) {
+                throw new AdminFailure('avoucher.card_changed', 'The card has another amount now than the one confirmed; read it again.', 409);
+            }
+
             if (!$codes->void((int) $codeId, $actor, $reason)) {
                 throw new AdminFailure('avoucher.conflict', 'The card changed meanwhile; read it again.', 409);
             }
 
-            $this->app->make(LiabilityLedger::class)->release((int) $codeId, Movement::VOID, 'void:' . $uuid, (int) $card->balance_minor, $actor);
+            $ledger->release((int) $codeId, Movement::VOID, 'void:' . $uuid, (int) $card->balance_minor, $actor);
         });
 
         return ['card' => $this->card($this->app->make(GiftCardRepository::class)->byUuid($uuid), true)];
@@ -639,6 +668,7 @@ final class Operations
             'expires_at' => self::time(CodeExpiry::until($row)),
             'valid_until' => CodeExpiry::day($row),
             'issued_at' => self::time($row->created_at),
+            'issued_on' => substr((string) $row->created_at, 0, 10),
             'mailed' => $row->mailed_at !== null,
             'treatment' => $this->app->make(Treatments::class)->latest((int) $row->id, (string) $row->issuer)->toArray(),
             'liability_minor' => $this->app->make(LiabilityLedger::class)->liability((int) $row->id),
@@ -893,6 +923,14 @@ final class Operations
         if (!$this->flag($a, 'confirm')) {
             throw AdminFailure::invalid('confirm', 'This cannot be undone: tell the owner exactly what will happen and call again with confirm=true only after they agreed.');
         }
+    }
+
+    private function confirmedMinor(array $a, string $key): int
+    {
+        $value = $this->text($a, $key, 18);
+
+        return preg_match('/^\d+$/D', $value) === 1 ? (int) $value
+            : throw AdminFailure::invalid($key, "{$key} is what the person was shown and confirmed, in minor units.");
     }
 
     /** @return array{0: string, 1: string, 2: string, 3: string} entity, SKU pattern, treatment and first day of a rule */

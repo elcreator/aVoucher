@@ -406,3 +406,71 @@ function avoucherZone(string $zone): void
     AvoucherTestCore::$config['site_timezone'] = $zone;
     date_default_timezone_set($zone);
 }
+
+const AVOUCHER_PAGE_MODULES = '/manager/modules/';
+
+function avoucherPageBoot(array $config = []): AvoucherTestContainer
+{
+    $app = avoucherBoot($config);
+    $app->singleton(\Elcreator\aFina\Manager\PackageTabs::class);
+    (new \Elcreator\aVoucher\aVoucherServiceProvider($app))->boot();
+    avoucherPageManager(\Elcreator\aFina\Security\Permissions::VIEW, \Elcreator\aFina\Security\Permissions::MANAGE);
+
+    return $app;
+}
+
+function avoucherPageManager(string ...$permissions): void
+{
+    AvoucherTestCore::$manager = 5;
+    AvoucherTestCore::$permissions = $permissions;
+    $_SESSION['mgrRole'] = 2;
+}
+
+/** @return array{id: int, uuid: string, code: string} */
+function avoucherPageCard(int $minor = 5000, string $expired = '2026-12-01 09:00:00', string $environment = 'live'): array
+{
+    $card = avoucherCard($minor, $environment, 'EUR', \Carbon\Carbon::parse($expired));
+
+    return $card + ['uuid' => (string) \Illuminate\Support\Facades\DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid')];
+}
+
+/** The tab as aFina's module renders it. */
+function avoucherPage(array $query = []): string
+{
+    $filters = \Elcreator\aFina\Manager\ModuleController::filters(\Elcreator\aVoucher\Manager\VoucherTab::KEY, $query);
+
+    return (app(\Elcreator\aFina\Manager\PackageTabs::class)->get(\Elcreator\aVoucher\Manager\VoucherTab::KEY)->render)($filters,
+        new \Elcreator\aFina\Manager\Ui(app('translator'), AVOUCHER_PAGE_MODULES . md5('aFina'), 'csrf-demo', \Elcreator\aVoucher\Manager\VoucherTab::KEY, $filters));
+}
+
+/** Posts a form to the module's own routes, mounted as the core mounts them. */
+function avoucherPagePost(string $path, array $form): \Illuminate\Http\RedirectResponse
+{
+    $app = Illuminate\Container\Container::getInstance();
+    $router = new \Illuminate\Routing\Router(new \Illuminate\Events\Dispatcher($app), $app);
+    $app->instance('router', $router);
+    Illuminate\Support\Facades\Route::clearResolvedInstances();
+    $router->prefix(AVOUCHER_PAGE_MODULES . md5('aVoucher'))->group($app->modules[0]['file']);
+
+    $request = \Illuminate\Http\Request::create(AVOUCHER_PAGE_MODULES . md5('aVoucher') . '/' . $path, 'POST', $form);
+    $app->instance(\Illuminate\Http\Request::class, $request);
+
+    return $router->dispatch($request);
+}
+
+/** The fields of the release form as the page shows them. */
+function avoucherPageForm(string $uuid, array $change = []): array
+{
+    preg_match_all('/<input type="hidden" name="([a-z_]+)" value="([^"]*)">/', explode('</form>', avoucherPage(['release' => $uuid]))[0], $m);
+
+    return $change + array_map('html_entity_decode', array_combine($m[1], $m[2])) + ['reason' => 'Accountant agreed', 'confirm' => '1'];
+}
+
+function avoucherPageQuery(\Illuminate\Http\RedirectResponse $response): array
+{
+    [$path, $query] = explode('?', $response->getTargetUrl());
+    expect($path)->toEndWith('/modules/' . md5('aFina'))->and($response->getStatusCode())->toBe(303);
+    parse_str($query, $out);
+
+    return $out;
+}
