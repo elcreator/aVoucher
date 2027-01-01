@@ -95,6 +95,7 @@
             @else
                 <p>{{ $t('page_void_help') }}</p>
                 @if($opened['owed_minor'] !== $card['balance_minor'])<p class="af-alert af-warn">{{ $t('page_void_owed', ['owed' => $opened['owed'], 'amount' => $card['balance']]) }}</p>@endif
+                @if($state($card) === 'expired' && $opened['owed_minor'] > 0)<p class="af-alert af-warn">{{ $t('page_void_expired') }} <a href="{{ $ui->url(['release' => $card['id']]) }}#release">{{ $t('page_release_link', $asked) }}</a></p>@endif
                 <form class="af-form" method="post" action="{{ $action }}cards/void">
                     <input type="hidden" name="_token" value="{{ $ui->csrf }}">
                     <input type="hidden" name="return" value="{{ $ui->back() }}">

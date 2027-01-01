@@ -139,6 +139,7 @@ return [
     'page_card_changed' => 'Nothing was changed: the card changed after the page was opened. Check what it shows now and confirm again.',
     'page_void_title' => 'Void this card',
     'page_void_help' => 'The card can no longer pay, and what it still owes is taken off your liabilities. Voiding gives no money back and changes no order, invoice or other document: do that separately.',
+    'page_void_expired' => 'This card has expired. Voiding takes what it owes off with an entry dated today; a release does it with an entry dated at the expiry. If it only expired, release it instead.',
     'page_void_owed' => 'The books show :owed owed for this card, not :amount. Only what is still owed is taken off.',
     'page_void_confirm' => 'Void the card :card with :amount on it. This cannot be undone.',
     'page_void_button' => 'Void :amount',

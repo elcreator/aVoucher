@@ -180,6 +180,7 @@ it('voids one unused card after a confirmation that names it and the amount, onc
     $other = avoucherFoundCard();
 
     expect(avoucherPage(['card' => $card['uuid']]))->toContain('Void the card ****-WP4C with 50.00 EUR on it. This cannot be undone.')
+        ->not->toContain('This card has expired. Voiding')
         ->toContain('Voiding gives no money back and changes no order, invoice or other document');
 
     $form = avoucherCardForm('void', $card['uuid']);
@@ -234,13 +235,15 @@ it('voids nothing when the card changed between the form and the click', functio
 
 it('shows what an expired and released card owes, and refuses when the release came after the form', function () {
     $card = avoucherPageCard();
+    expect(avoucherPage(['card' => $card['uuid']]))->toContain('This card has expired. Voiding')->toContain('release=' . $card['uuid']);
     $form = avoucherCardForm('void', $card['uuid']);
     expect($form)->toMatchArray(['amount_minor' => '5000', 'owed_minor' => '5000']);
     app(Expiries::class)->release($card['uuid'], 5000, '2026-12-01', 'manager:6', 'Accountant');
     avoucherPagePost('cards/void', $form);
 
     expect(avoucherCardStatus($card))->toBe('active')
-        ->and(avoucherPage(['card' => $card['uuid']]))->toContain('the card changed after the page was opened')->toContain('The books show 0.00 EUR owed for this card, not 50.00 EUR');
+        ->and(avoucherPage(['card' => $card['uuid']]))->toContain('the card changed after the page was opened')->toContain('The books show 0.00 EUR owed for this card, not 50.00 EUR')
+        ->not->toContain('This card has expired. Voiding');
 
     avoucherPagePost('cards/void', avoucherCardForm('void', $card['uuid']));
     expect(avoucherCardStatus($card))->toBe('void')
