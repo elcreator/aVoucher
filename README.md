@@ -23,17 +23,22 @@ A **gift card** is prepaid money (a means of payment and a liability); a **promo
 
 ## Requirements
 
-PHP 8.3+, Evolution CMS 3.5.9+ and aFina with Finance (K21+). Paying with cards and promo codes need sCommerce 1.4.2+ on PHP 8.4; without them the package loads and issues cards. Details: [Requirements in detail](docs/paying-with-gift-cards.md#requirements-in-detail).
+PHP 8.3+, Evolution CMS 3.5.9+ and aFina 0.1.85 or newer with Finance. Paying with cards and promo codes need sCommerce 1.4.2+ on PHP 8.4; without them the package loads and issues cards. Details: [Requirements in detail](docs/paying-with-gift-cards.md#requirements-in-detail).
 
 ## Install
 
-aVoucher is a Composer package (`elcreator/avoucher`) that you install into an Evolution CMS core next to aFina, for
-example through `core/custom/composer.json`. Its service provider registers itself through Laravel package discovery.
-Public defaults live in `config/aVoucher.php` and are merged under `cms.settings.aVoucher`. Then run the migrations:
+aVoucher is a Composer package (`elcreator/avoucher`) that you install into an Evolution CMS core next to aFina. Its
+service provider registers itself through Laravel package discovery.
+Public defaults live in `config/aVoucher.php` and are merged under `cms.settings.aVoucher`.
 
-```
+```sh
+cd core
+php artisan package:installrequire elcreator/avoucher "*"
 php artisan migrate
 ```
+
+The CMS's own command adds the package to `core/custom/composer.json` and puts the previous state back when the
+installation fails.
 
 ## Quick start
 
