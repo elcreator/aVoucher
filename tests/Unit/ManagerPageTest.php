@@ -2,9 +2,7 @@
 
 use Carbon\Carbon;
 use Elcreator\aFina\Admin\Access;
-use Elcreator\aFina\Manager\ModuleController;
 use Elcreator\aFina\Manager\PackageTabs;
-use Elcreator\aFina\Manager\Ui;
 use Elcreator\aFina\Security\Permissions;
 use Elcreator\aVoucher\Accounting\Treatments;
 use Elcreator\aVoucher\Admin\Operations;
@@ -12,13 +10,7 @@ use Elcreator\aVoucher\aVoucherServiceProvider;
 use Elcreator\aVoucher\Manager\VoucherTab;
 use Elcreator\aVoucher\Manager\ManagerGate;
 use Elcreator\aVoucher\Redemption\GiftCardBalance;
-use Illuminate\Events\Dispatcher;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
-use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\DB;
-
-const AVOUCHER_PAGE_MODULES = '/manager/modules/';
 
 beforeEach(function () {
     Carbon::setTestNow('2026-12-22 10:00:00');
@@ -28,72 +20,6 @@ beforeEach(function () {
 afterEach(function () {
     Carbon::setTestNow();
 });
-
-function avoucherPageBoot(array $config = []): AvoucherTestContainer
-{
-    $app = avoucherBoot($config);
-    $app->singleton(PackageTabs::class);
-    (new aVoucherServiceProvider($app))->boot();
-    avoucherPageManager(Permissions::VIEW, Permissions::MANAGE);
-
-    return $app;
-}
-
-function avoucherPageManager(string ...$permissions): void
-{
-    AvoucherTestCore::$manager = 5;
-    AvoucherTestCore::$permissions = $permissions;
-    $_SESSION['mgrRole'] = 2;
-}
-
-/** @return array{id: int, uuid: string, code: string} */
-function avoucherPageCard(int $minor = 5000, string $expired = '2026-12-01 09:00:00', string $environment = 'live'): array
-{
-    $card = avoucherCard($minor, $environment, 'EUR', Carbon::parse($expired));
-
-    return $card + ['uuid' => (string) DB::table('avoucher_codes')->where('id', $card['id'])->value('uuid')];
-}
-
-/** The tab as aFina's module renders it. */
-function avoucherPage(array $query = []): string
-{
-    $filters = ModuleController::filters(VoucherTab::KEY, $query);
-
-    return (app(PackageTabs::class)->get(VoucherTab::KEY)->render)($filters,
-        new Ui(app('translator'), AVOUCHER_PAGE_MODULES . md5('aFina'), 'csrf-demo', VoucherTab::KEY, $filters));
-}
-
-/** Posts a form to the module's own routes, mounted as the core mounts them. */
-function avoucherPagePost(string $path, array $form): RedirectResponse
-{
-    $app = Illuminate\Container\Container::getInstance();
-    $router = new Router(new Dispatcher($app), $app);
-    $app->instance('router', $router);
-    Illuminate\Support\Facades\Route::clearResolvedInstances();
-    $router->prefix(AVOUCHER_PAGE_MODULES . md5('aVoucher'))->group($app->modules[0]['file']);
-
-    $request = Request::create(AVOUCHER_PAGE_MODULES . md5('aVoucher') . '/' . $path, 'POST', $form);
-    $app->instance(Request::class, $request);
-
-    return $router->dispatch($request);
-}
-
-/** The fields of the release form as the page shows them. */
-function avoucherPageForm(string $uuid, array $change = []): array
-{
-    preg_match_all('/<input type="hidden" name="([a-z_]+)" value="([^"]*)">/', explode('</form>', avoucherPage(['release' => $uuid]))[0], $m);
-
-    return $change + array_map('html_entity_decode', array_combine($m[1], $m[2])) + ['reason' => 'Accountant agreed', 'confirm' => '1'];
-}
-
-function avoucherPageQuery(RedirectResponse $response): array
-{
-    [$path, $query] = explode('?', $response->getTargetUrl());
-    expect($path)->toEndWith('/modules/' . md5('aFina'))->and($response->getStatusCode())->toBe(303);
-    parse_str($query, $out);
-
-    return $out;
-}
 
 it('adds its tab to the aFina module and its forms under a hidden module, and nothing when it cannot or is off', function () {
     $tab = app(PackageTabs::class)->get(VoucherTab::KEY);
@@ -147,7 +73,7 @@ it('offers no change to a manager who may only view, and refuses one that is pos
     $form = avoucherPageForm($card['uuid']);
     avoucherPageManager(Permissions::VIEW);
 
-    expect(avoucherPage(['release' => $card['uuid']]))->toContain('50.00 EUR')->not->toContain('<form')->not->toContain('Release');
+    expect(avoucherPage(['release' => $card['uuid']]))->toContain('50.00 EUR')->not->toContain('cards/release')->not->toContain('treatments/approve')->not->toContain('Release');
 
     foreach ([$form, ['confirm' => ''] + $form] as $posted) {
         avoucherPagePost('cards/release', $posted);
@@ -318,7 +244,7 @@ it('declines a proposal, and offers no decision to a manager who may only view',
     $id = avoucherPageProposal();
     $form = avoucherPageApproval($id);
     avoucherPageManager(Permissions::VIEW);
-    expect(avoucherPage())->toContain('GIFT-*')->not->toContain('<form');
+    expect(avoucherPage())->toContain('GIFT-*')->not->toContain('/proposals/')->not->toContain('treatments/approve');
 
     foreach (['approve', 'decline'] as $decision) {
         avoucherPagePost('proposals/' . $decision, $form);

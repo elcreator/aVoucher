@@ -63,9 +63,9 @@ balance, or to find out a full code: there is no tool for that, by design.
    if the email address was wrong, the owner corrects it in the order or in the
    recipient data.
 5. **Voiding is for people only.** `avoucher.giftcard.void` always refuses you,
-   even after the owner's yes: do not try it. A person must do it and there is no
-   page for it yet. Tell the owner which card (`****-WP4C`, order) it concerns and
-   that it stays as it is.
+   even after the owner's yes: do not try it. Tell the owner which card
+   (`****-WP4C`, order, amount) it concerns, and that a person voids it in the
+   manager: aFina module, tab Gift cards. Voiding gives no money back.
 6. **Treatments are the owner's decision.** Never choose single-purpose,
    multi-purpose, promotional or customer credit yourself. List cards waiting for
    one with `avoucher.giftcards` `{"review": true}`, ask the owner (or their
@@ -74,7 +74,7 @@ balance, or to find out a full code: there is no tool for that, by design.
    decline it in the manager (aFina module, tab Gift cards) and how many cards it
    would classify now (`unknown_cards`). `avoucher.treatment.approve` and
    `avoucher.giftcard.classify` always refuse you, even after the owner's yes: do
-   not try them. One card alone waits for a person. If a person declined a rule, do
+   not try them. One card alone is classified by a person on the same page. If a person declined a rule, do
    not propose it again; `avoucher.treatments` `{"proposals": true}` shows what was decided and why.
 7. **Expired cards are released by a person only.** List those that still owe money
    with `avoucher.giftcards` `{"expired": true}`, tell the owner the card, amount and

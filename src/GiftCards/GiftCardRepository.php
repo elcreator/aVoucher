@@ -32,12 +32,18 @@ final class GiftCardRepository
             ->get()->all();
     }
 
-    /** @return list<object> cards whose code ends with these 4 characters, at most `limit` */
-    public function forLast4(string $last4, ?string $environment, int $limit): array
+    /** @return list<object> cards whose code ends with these 4 characters, oldest first, at most `limit` */
+    public function forLast4(string $last4, ?string $environment, int $limit, int $offset = 0): array
     {
         return $this->query()->where('c.code_last4', strtoupper($last4))
             ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))
-            ->limit($limit)->get()->all();
+            ->offset($offset)->limit($limit)->get()->all();
+    }
+
+    public function countLast4(string $last4, ?string $environment): int
+    {
+        return $this->query()->where('c.code_last4', strtoupper($last4))
+            ->when($environment !== null, static fn (Builder $q) => $q->where('g.environment', $environment))->count();
     }
 
     /** @return list<object> cards without a known treatment, oldest first, at most `limit` */

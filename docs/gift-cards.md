@@ -164,6 +164,17 @@ With an aFina that has `ElectronicReasons`, aVoucher declares a gift card line a
 aVoucher adds the tab **Gift cards** to aFina's module in the manager. It works without eMCP. `afina_view` shows it,
 changes need `afina_manage`.
 
+- **Find one card** by its id or the last 4 characters of its code. Several cards can end with the same 4: all are
+  listed, 20 per page with their number, oldest first, with the order, the value and balance, the issue day, the state
+  and whether the card is live or test, and you open the right one. A whole code is refused: it is not searched, shown
+  again, or put into an address. On the opened card a person with `afina_manage` can:
+  - **Void it**, when it is unused and no checkout holds it. The form names the card and the amount and needs a reason
+    and a tick. If the balance, or what the card owes in the books, is not what the form showed, nothing is voided.
+    Voiding cannot be undone. It gives no money back and changes no order, invoice or other document.
+  - **Decide its treatment** from a day on (the issue day or later), with a reason, and a tick when another treatment
+    was decided before. If somebody decided it after the form was opened, nothing is saved. Movements already recorded with a
+    treatment keep it; those recorded as not decided are read with the first decision that covers their day. See
+    [Treatments](accounting.md#treatments).
 - **Expired cards that still owe money**, 20 per page: the card (`****-WP4C`), the order that sold it, the expiry day in
   the site's time zone, what it owes and its treatment.
 - **Release** ends the liability of one card. The form names the card, the amount and the expiry day, says that it cannot
@@ -175,8 +186,7 @@ changes need `afina_manage`.
   and classifies these cards; it needs a tick, as it cannot be undone. If another number of cards would be decided by
   then, nothing is changed and the page shows the new number. **Decline** changes no card; a reason is optional.
 - **Treatment of gift cards**: the approved rules, 50 per page, how many cards are not decided yet, and a form to add a
-  rule, with the choice to apply it to cards not decided yet. See [Treatments](accounting.md#treatments). There is
-  no form to classify one card yet; a rule for its exact SKU decides it together with the other cards of that SKU.
+  rule, with the choice to apply it to cards not decided yet. See [Treatments](accounting.md#treatments).
 
 Every change is recorded with the manager as `manager:<user id>`. The page needs aFina's manager module; the forms use the
 routes of a hidden module `aVoucher`, so a role also needs `exec_module`, as for aFina's module itself.

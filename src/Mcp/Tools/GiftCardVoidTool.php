@@ -12,7 +12,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 
 #[Name('avoucher.giftcard.void')]
-#[Description('For people only: an agent is always refused, as voiding a gift card cannot be undone. A person must do it and there is no page for it yet, so the card stays as it is; tell the owner that.')]
+#[Description('For people only: an agent is always refused, as voiding a gift card cannot be undone. Tell the owner which card it is; a person voids it in the manager, aFina module, tab Gift cards.')]
 class GiftCardVoidTool extends AvoucherTool implements DestructiveSite, WritesSite
 {
     protected const PERMISSION = Permissions::MANAGE;
@@ -35,6 +35,8 @@ class GiftCardVoidTool extends AvoucherTool implements DestructiveSite, WritesSi
         return [
             'card' => $schema->string()->description('Card id (uuid) from avoucher.giftcards')->required(),
             'reason' => $schema->string()->description('Why, in the owner\'s words; kept in the journal')->required(),
+            'amount_minor' => $schema->integer()->description('The balance the owner agreed to void, in minor units (balance_minor). If the card has another one by now, nothing is voided')->required(),
+            'owed_minor' => $schema->integer()->description('What the card owes in the books, as shown to the owner (liability_minor, or the balance when that is null). If it owes another amount by now, nothing is voided')->required(),
             'confirm' => $schema->boolean()->description('Must be true, set only after the owner agreed to exactly this')->required(),
         ];
     }

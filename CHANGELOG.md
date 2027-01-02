@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Added: the **Gift cards** tab finds one card by its id or the last 4 characters of its code and lists all that fit. A
+  person with `afina_manage` voids it (unused and not held, with a reason and a confirmation of the amount) or decides
+  its treatment ([The manager page](docs/gift-cards.md#the-manager-page)). A whole code is never accepted or shown.
+  For an expired card that still owes money the form points to the release, which dates its entry at the expiry.
+- Changed: voiding a card also needs the amounts that were confirmed (`amount_minor`, `owed_minor`) and is refused when they
+  changed. AI agents stay refused for voiding and classifying; the refusals and tool descriptions now name the page.
+- Added: `avoucher.giftcards` finds one card by `card` (its id) and pages the cards found by `last4` (`page`, `found`); each card
+  has `issued_on`, its issue day. **Upgrade:** run the migrations; one adds an index on `avoucher_codes.code_last4`.
+- Changed: a refused form of the tab gives the reason back with anything shaped like a code masked.
+
 - Changed: with sCommerce 1.4.2 a gift card is refused while another payment of the order is pending, as a submitted SEPA debit
   or one the provider did not answer; before, the order could be paid twice. The card is not debited and is free again.
   [What ends such a payment](docs/paying-with-gift-cards.md#a-pending-payment-on-scommerce-142), and when staff can.

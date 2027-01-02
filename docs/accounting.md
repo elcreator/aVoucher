@@ -85,7 +85,7 @@ instead of writing another one. A change rolled back leaves no movement.
 | `redemption` | The card paid (part of) an order; `partial` when a balance is left | − amount paid | `redemption:<redemption id>` |
 | `restoration` | A payment went back onto the card (cancelled order, `OrderRefunds`) | + amount credited | `credit:<credit id>` |
 | `refund` | The order that sold the card was refunded and the unused card voided (`GiftCardVoids`) | − what it owed | `refund:<card id>` |
-| `void` | A person voided the card (there is [no page](mcp.md) for it yet; agents no longer may) | − what it owed | `void:<card id>` |
+| `void` | A person voided the card on the [manager page](gift-cards.md#the-manager-page) | − what it owed | `void:<card id>` |
 | `expiry` | What an expired card still owed was released, by a person or automatically ([Expired cards](#expired-cards)), dated at the expiry | − what it owed | `expiry:<card id>:<last movement>` |
 | `opening` | First movement of a card issued before movements were recorded: what it owed then | + balance | `opening:<card id>` |
 | `reinstatement` | An expired card is used again (its expiry was extended by hand): what the expiry released is owed again | + released amount | `reinstatement:<card id>:<last movement>` |

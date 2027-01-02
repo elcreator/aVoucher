@@ -1,7 +1,8 @@
 {{--
     The gift card tab of aFina's manager module (VoucherTab), printed as it is inside the module page and its styles.
     View data: $ui (aFina's Ui), $t (a text of aVoucher), $action (base URL of the forms), $manage, $notice, $old (a refused form),
-    $list (expired cards that still owe money), $pages, $release (?array: the card to release, or why not), $proposals (open ones, oldest first), $rules, $unclassified,
+    $last4 (searched), $found (?array: a page of the cards it fits), $foundPages, $state (the state of a card), $opened (?array: the card opened, its `card` null when there is none),
+    $known (treatments a person decides), $list (expired cards that still owe money), $pages, $release (?array: the card to release, or why not), $proposals (open ones, oldest first), $rules, $unclassified,
     $treatments, $issuer.
 --}}
 @if($notice)
@@ -28,6 +29,105 @@
             <button type="submit" class="af-btn is-danger">{{ $t('page_release_button', $asked) }}</button>
             <a href="{{ $ui->url(['release' => null]) }}">{{ $t('page_cancel') }}</a>
         </form>
+    </section>
+@endif
+
+<h2 id="cards">{{ $t('page_find_title') }}</h2>
+<form class="af-form" method="post" action="{{ $action }}cards/find" autocomplete="off">
+    <input type="hidden" name="_token" value="{{ $ui->csrf }}">
+    <input type="hidden" name="return" value="{{ $ui->back() }}">
+    <label>{{ $t('page_find_label') }}<input type="text" name="find" maxlength="36" value="{{ $last4 }}" aria-describedby="find-help"></label>
+    <button type="submit" class="af-btn">{{ $t('page_find_button') }}</button>
+    @if($found || $opened)<a href="{{ $ui->url(['release' => null, 'card' => null, 'last4' => null, 'found_page' => null]) }}">{{ $t('page_find_clear') }}</a>@endif
+</form>
+<p class="af-note" id="find-help">{{ $t('page_find_help') }}</p>
+@if($found && $found['cards'] === [])
+    <p class="af-muted">{{ $t('page_found_none', ['last4' => $last4]) }}</p>
+@elseif($found)
+    <p>{{ $t('page_found_count', ['last4' => $last4, 'n' => $found['found']]) }}</p>
+    <div class="af-wrap"><table class="af-table">
+        <thead><tr>
+            <th scope="col">{{ $t('page_col_card') }}</th><th scope="col">{{ $t('page_col_order') }}</th><th scope="col">{{ $t('page_col_issued') }}</th>
+            <th scope="col">{{ $t('page_col_nominal') }}</th><th scope="col">{{ $t('page_col_balance') }}</th><th scope="col">{{ $t('page_col_state') }}</th><th scope="col">{{ $t('page_col_action') }}</th>
+        </tr></thead>
+        <tbody>
+        @foreach($found['cards'] as $card)
+            <tr>
+                <td>{{ $card['code'] }} <span class="af-badge">{{ $t($card['environment'] === 'test' ? 'page_test' : 'page_live') }}</span></td>
+                <td>{{ $card['order']['id'] }}</td>
+                <td>{{ $card['issued_on'] }}</td>
+                <td class="num">{{ $card['nominal'] }}</td>
+                <td class="num">{{ $card['balance'] }}</td>
+                <td>{{ $t('page_state_' . $state($card)) }}</td>
+                <td><a href="{{ $ui->url(['release' => null, 'card' => $card['id']]) }}#card" aria-label="{{ $t('page_open_link', ['card' => $card['code'], 'order' => $card['order']['id'], 'date' => $card['issued_on']]) }}">{{ $t('page_open') }}</a></td>
+            </tr>
+        @endforeach
+        </tbody>
+    </table></div>
+    @if($foundPages > 1)
+        <nav class="af-pager" aria-label="{{ $t('page_find_title') }}">
+            @if($found['page'] > 1)<a href="{{ $ui->url(['release' => null, 'card' => null, 'found_page' => $found['page'] > 2 ? $found['page'] - 1 : null]) }}">{{ $t('page_prev') }}</a>@endif
+            <span class="af-muted">{{ $t('page_of', ['n' => $found['page'], 'total' => $foundPages]) }}</span>
+            @if($found['page'] < $foundPages)<a href="{{ $ui->url(['release' => null, 'card' => null, 'found_page' => $found['page'] + 1]) }}">{{ $t('page_next') }}</a>@endif
+        </nav>
+    @endif
+@endif
+@if($opened && !$opened['card'])
+    <p class="af-muted" id="card">{{ $t('page_card_unknown') }}</p>
+@elseif($opened)
+    @php($card = $opened['card'])
+    @php($asked = ['card' => $card['code'], 'amount' => $card['balance'], 'order' => $card['order']['id']])
+    @php($mine = ($old['card'] ?? '') === $card['id'] ? $old : [])
+    @php($decided = $card['treatment']['value'] !== 'unknown')
+    <section class="af-panel" id="card">
+        <h3>{{ $t('page_card_title', $asked) }} <span class="af-badge">{{ $t($card['environment'] === 'test' ? 'page_test' : 'page_live') }}</span></h3>
+        <p>{{ $t('page_col_state') }}: {{ $t('page_state_' . $state($card)) }}.
+            {{ $t('page_col_nominal') }}: {{ $card['nominal'] }}. {{ $t('page_col_balance') }}: {{ $card['balance'] }}.
+            @if($card['held_minor'] > 0){{ $t('page_card_held') }}: {{ $opened['held'] }}.@endif
+            @if($opened['owed_minor'] !== $card['balance_minor']){{ $t('page_col_owed') }}: {{ $opened['owed'] }}.@endif<br>
+            {{ $t('page_col_issued') }}: {{ $card['issued_on'] }}. {{ $t('page_card_valid_until') }}: {{ $card['valid_until'] ?? $t('page_card_no_expiry') }}.<br>
+            {{ $t('page_col_treatment') }}: {{ $t('treatment_' . $card['treatment']['value']) }}@if($decided) ({{ $t('page_col_from') }}: {{ $card['treatment']['effective_from'] }})@endif.<br>
+            <span class="af-small af-muted">{{ $t('page_card_id') }}: {{ $card['id'] }}</span></p>
+        @if($manage)
+            <h4>{{ $t('page_void_title') }}</h4>
+            @if($opened['blocked'] !== '')
+                <p class="af-muted">{{ $t('page_void_blocked_' . $opened['blocked']) }}</p>
+            @else
+                <p>{{ $t('page_void_help') }}</p>
+                @if($opened['owed_minor'] !== $card['balance_minor'])<p class="af-alert af-warn">{{ $t('page_void_owed', ['owed' => $opened['owed'], 'amount' => $card['balance']]) }}</p>@endif
+                @if($state($card) === 'expired' && $opened['owed_minor'] > 0)<p class="af-alert af-warn">{{ $t('page_void_expired') }} <a href="{{ $ui->url(['release' => $card['id']]) }}#release">{{ $t('page_release_link', $asked) }}</a></p>@endif
+                <form class="af-form" method="post" action="{{ $action }}cards/void">
+                    <input type="hidden" name="_token" value="{{ $ui->csrf }}">
+                    <input type="hidden" name="return" value="{{ $ui->back() }}">
+                    <input type="hidden" name="card" value="{{ $card['id'] }}">
+                    <input type="hidden" name="amount_minor" value="{{ $card['balance_minor'] }}">
+                    <input type="hidden" name="owed_minor" value="{{ $opened['owed_minor'] }}">
+                    <label>{{ $t('page_reason') }}<input type="text" class="af-wide" name="reason" required maxlength="191" value="{{ isset($mine['treatment']) ? '' : $mine['reason'] ?? '' }}"></label>
+                    <label class="af-check"><input type="checkbox" name="confirm" value="1" required> {{ $t('page_void_confirm', $asked) }}</label>
+                    <button type="submit" class="af-btn is-danger">{{ $t('page_void_button', $asked) }}</button>
+                </form>
+            @endif
+            <h4>{{ $t('page_classify_title') }}</h4>
+            <p>{{ $t('page_classify_help') }}</p>
+            <form method="post" action="{{ $action }}cards/classify">
+                <input type="hidden" name="_token" value="{{ $ui->csrf }}">
+                <input type="hidden" name="return" value="{{ $ui->back() }}">
+                <input type="hidden" name="card" value="{{ $card['id'] }}">
+                <input type="hidden" name="classification" value="{{ $card['treatment']['classification'] }}">
+                <div class="af-fields">
+                    <label>{{ $t('page_col_treatment') }}<select name="treatment" required>
+                        <option value="">{{ $t('page_choose') }}</option>
+                        @foreach($known as $treatment)<option value="{{ $treatment }}" @if(($mine['treatment'] ?? '') === $treatment) selected @endif>{{ $t('treatment_' . $treatment) }}</option>@endforeach
+                    </select></label>
+                    <label>{{ $t('page_col_from') }}<input type="date" name="from" required min="{{ $card['issued_on'] }}" value="{{ $mine['from'] ?? $card['issued_on'] }}"></label>
+                    <label>{{ $t('page_rule_reason') }}<input type="text" name="reason" required maxlength="191" value="{{ isset($mine['treatment']) ? $mine['reason'] : '' }}"></label>
+                </div>
+                <div class="af-form">
+                    @if($decided)<label class="af-check"><input type="checkbox" name="confirm" value="1"> {{ $t('page_classify_confirm', $asked + ['treatment' => $t('treatment_' . $card['treatment']['value'])]) }}</label>@endif
+                    <button type="submit" class="af-btn">{{ $t('page_classify_button', $asked) }}</button>
+                </div>
+            </form>
+        @endif
     </section>
 @endif
 
@@ -131,6 +231,8 @@
 @endif
 
 @if($manage)
+    {{-- What a refused form of one card gave back is not this form's. --}}
+    @php($old = isset($old['card']) ? [] : $old)
     <section class="af-panel">
         <h3>{{ $t('page_rule_add') }}</h3>
         <form method="post" action="{{ $action }}treatments/approve">

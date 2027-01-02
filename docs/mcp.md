@@ -25,8 +25,8 @@ as `[code]`, and journal entries are shown from an allowlist of fields, masked t
 agent may only propose a rule, with `avoucher.treatment.propose`. Releasing what an expired card owes and voiding a card
 cannot be undone either. `avoucher.treatment.approve`, `avoucher.giftcard.classify`, `avoucher.giftcard.release` and
 `avoucher.giftcard.void` always refuse an agent (`refused`, 403), whatever its permissions, scopes or `confirm`. A
-person approves or declines a proposal and releases an expired card on the [manager page](gift-cards.md#the-manager-page).
-There is no page for voiding a card yet. A rule a person decided
+person approves or declines a proposal, classifies, voids or releases a card on the [manager page](gift-cards.md#the-manager-page).
+A rule a person decided
 is not taken again from an agent with the same issuer, SKU, treatment and first day (`avoucher.proposal_decided`).
 
 **Audit.** Every change needs a `reason`. It is kept in `avoucher_journal` with the actor `mcp:<user id>`
@@ -37,17 +37,17 @@ is not taken again from an agent with the same issuer, SKU, treatment and first 
 
 | Tool | Kind | Permission | Notes |
 |---|---|---|---|
-| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4`, `review=true` (cards whose treatment is unknown, with their count; at most 20) or `expired=true` (expired cards that still owe money, with `owed_minor` and `expired_on`, their count and the setting; 20 per `page`); nominal, balance, status, treatment, liability, journal and liability movements (the last 20 each; `movements_truncated` when older movements exist, read them with `LiabilityLedger::history()`) |
+| `avoucher.giftcards` | read | `afina_view` | by `order`, `last4` (oldest first, 20 per `page`, `found` is their number), `card` (the card id), `review=true` (cards whose treatment is unknown, with their count; at most 20) or `expired=true` (expired cards that still owe money, with `owed_minor` and `expired_on`, their count and the setting; 20 per `page`); nominal, balance, status, treatment, liability, journal and liability movements (the last 20 each; `movements_truncated` when older movements exist, read them with `LiabilityLedger::history()`) |
 | `avoucher.promos` | read | `afina_view` | 50 per page; public codes only |
 | `avoucher.promo.stats` | read | `afina_view` | one promotion or all |
 | `avoucher.giftcard.resend` | write | `afina_manage` | the same codes, to the buyer or recipient only |
 | `avoucher.promo.create` | write | `afina_manage` | optional public `code` (echoed) and `generate` (to a file) |
 | `avoucher.promo.disable` | write | `afina_manage` | |
-| `avoucher.giftcard.void` | destructive | `afina_manage` | people only: always refuses an agent. There is no page for voiding yet, so the card stays as it is |
+| `avoucher.giftcard.void` | destructive | `afina_manage` | people only: always refuses an agent and names the page |
 | `avoucher.treatments` | read | `afina_view` | approved treatment rules, newest first, 50 per `page` (`truncated` when there are more); with `proposals=true` the proposed rules instead, newest first, 10 per `page`, with their status, who decided them and why, and for an open one `unknown_cards`, the cards it would classify now |
 | `avoucher.treatment.propose` | write | `afina_manage` | a rule for a person to decide; it classifies nothing. The same open proposal is stored once (`created: false`) |
 | `avoucher.treatment.approve` | write | `afina_manage` | people only: always refuses an agent and names the page |
-| `avoucher.giftcard.classify` | write | `afina_manage` | people only: always refuses an agent. There is no page for one card yet, so the card waits for a person |
+| `avoucher.giftcard.classify` | write | `afina_manage` | people only: always refuses an agent and names the page |
 | `avoucher.giftcard.release` | destructive | `afina_manage` | people only: always refuses an agent and names the page. See [Expired cards](accounting.md#expired-cards) |
 
 Write tools need eMCP's write tools enabled and the `mcp:write` scope. `avoucher.giftcard.void` and
